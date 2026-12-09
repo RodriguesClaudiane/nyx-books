@@ -1,3 +1,12 @@
+services:
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: nyxbooks-frontend
+    ports:
+      - "3000:80"
+    restart: unless-stopped
 name: nyxbook
 
 # Por enquanto contém apenas o backend (API + PostgreSQL).
