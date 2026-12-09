@@ -53,9 +53,53 @@
 .day-mode .modal-head button,.day-mode .form-grid label{color:#625c70}
 .day-mode .form-grid input,.day-mode .form-grid select{color:#302b40;background:#fff;border-color:#ddd8e5}
 .day-mode .form-grid input:focus,.day-mode .form-grid select:focus{border-color:#8056d1}
+.loan-table-head > :last-child{text-align:center}
+.loan-table-row > .status,.loan-table-row > .return-btn{justify-self:center}
+.loan-row{grid-template-columns:30px 1.3fr 1fr .85fr .8fr}
+.loan-row > .status{justify-self:center}
+@media(max-width:1200px){.loan-row{grid-template-columns:28px 1.2fr 1fr .8fr .8fr}}
+@media(max-width:800px){.loan-row{grid-template-columns:28px 1fr .8fr}}
 .day-mode .status.borrowed{color:#28629a;background:#e8f1fa}
 .day-mode .status.late{color:#a33d69;background:#faedf3}
 .day-mode .status.returned{color:#28765f;background:#e7f4ef}
 .day-mode .healthy{color:#28765f}
 .day-mode .online{color:#28765f;background:#e7f4ef;border-color:#c5e7db}
 .day-mode .modal-backdrop{background:#29263880}
+
+.api-error{margin:16px 0;padding:12px 15px;border:1px solid #8b3153;border-radius:10px;background:#351326;color:#ff9abb;font-size:13px}
+.api-loading{margin:16px 0;color:#a58bff;font-size:13px}
+.unhealthy{color:#ff72a7;font-size:13px}
+.day-mode .api-error{border-color:#e8c5d1;background:#fff0f4;color:#a33d69}
+.day-mode .api-loading{color:#7041c8}
+.day-mode .unhealthy{color:#a33d69}
+.form-grid>.full{grid-column:1/-1}
+.openlibrary-search-controls{display:flex;gap:8px}
+.openlibrary-search-controls input{flex:1;min-width:0}
+.openlibrary-search-controls button{flex:0 0 auto}
+.openlibrary-results{display:grid;gap:6px;margin-top:8px;max-height:180px;overflow:auto}
+.openlibrary-result{display:flex;align-items:center;gap:10px;width:100%;padding:7px;border:1px solid #303858;border-radius:8px;background:#0b1021;color:#e7e6ff;text-align:left}
+.openlibrary-result:hover{border-color:#8251ff}
+.openlibrary-result img{width:32px;height:44px;object-fit:cover}
+.openlibrary-result span{display:grid;gap:4px}
+.openlibrary-result small,.openlibrary-error{color:#aaa5d4;font-size:11px}
+.openlibrary-error{margin:8px 0 0}
+.day-mode .openlibrary-result{border-color:#e3dfeb;background:#f7f5fa;color:#302b40}
+.day-mode .openlibrary-result small,.day-mode .openlibrary-error{color:#777182}
+
+.dashboard-panels{display:grid;grid-template-columns:minmax(205px,.72fr) minmax(0,1.65fr);gap:18px;align-items:stretch;margin-top:18px}
+.main:has(.welcome)>.dashboard-panels{order:2}
+.dashboard-panels .quick-panel,.dashboard-panels .loans-panel{min-width:0;min-height:294px;margin:0;padding:18px}
+.dashboard-panels .quick-actions{display:flex;flex-direction:column;gap:0;margin-top:12px;border:0}
+.dashboard-panels .quick-actions button{display:grid;grid-template-columns:24px 20px minmax(0,1fr) 16px;align-items:center;gap:9px;width:100%;min-height:54px;padding:9px 5px;border:0;border-bottom:1px solid #222c4e;border-radius:0;background:transparent;text-align:left}
+.dashboard-panels .quick-actions button:last-child{border-bottom:0}
+.dashboard-panels .quick-actions button small{color:#857b9a;font-size:10px;letter-spacing:1px}
+.dashboard-panels .quick-actions button span{overflow:hidden;color:#d4d0ff;font-size:12px;text-align:left;text-overflow:ellipsis;white-space:nowrap}
+.dashboard-panels .quick-actions button svg{width:18px;height:18px;color:#a675e8}
+.dashboard-panels .quick-actions button svg:last-child{width:15px;height:15px;color:#817594}
+.dashboard-panels .quick-actions button:hover{background:#121322}
+.loan-list-head{display:grid;grid-template-columns:30px 1.3fr 1fr .85fr .8fr;align-items:center;gap:10px;padding:0 0 8px;border-bottom:1px solid #25253a;color:#85839e;font-size:9px;font-weight:600;letter-spacing:1px;text-transform:uppercase}
+.loan-list-head span:first-child{grid-column:1/3}
+.dashboard-panels .loan-list{margin-top:0}
+@media(max-width:1200px){.loan-list-head{grid-template-columns:28px 1.2fr 1fr .8fr .8fr}}
+@media(max-width:1100px){.dashboard-panels{grid-template-columns:1fr}}
+@media(max-width:800px){.dashboard-panels .loan-list-head{grid-template-columns:28px 1fr .8fr}.loan-list-head span:nth-child(2),.loan-list-head span:nth-child(3){display:none}}

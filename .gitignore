@@ -2,3 +2,5 @@ node_modules/
 dist/
 *.tsbuildinfo
 .env
+nginx/certs/*.pem
+nginx/certs/*.key
