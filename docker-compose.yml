@@ -1,0 +1,43 @@
+name: nyxbook
+
+# Por enquanto contém apenas o backend (API + PostgreSQL).
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-nyxbook}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-nyxbook}
+      POSTGRES_DB: ${DB_NAME:-nyxbook}
+    ports:
+      - "${DB_PORT_HOST:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: 9000
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+      APP_TIMEZONE: ${APP_TIMEZONE:-America/Sao_Paulo}
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-nyxbook}
+      DB_PASSWORD: ${DB_PASSWORD:-nyxbook}
+      DB_NAME: ${DB_NAME:-nyxbook}
+      RUN_MIGRATIONS: "true"
+      RUN_SEEDS: ${RUN_SEEDS:-true}
+    ports:
+      - "${API_PORT:-9000}:9000"
+
+volumes:
+  pgdata:
