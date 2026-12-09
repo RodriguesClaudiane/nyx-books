@@ -1,6 +1,5 @@
 name: nyxbook
 
-# Por enquanto contém apenas o backend (API + PostgreSQL).
 services:
   db:
     image: postgres:17-alpine
@@ -38,6 +37,15 @@ services:
       RUN_SEEDS: ${RUN_SEEDS:-true}
     ports:
       - "${API_PORT:-9000}:9000"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: nyxbooks-frontend
+    ports:
+      - "3000:80"
+    restart: unless-stopped
 
 volumes:
   pgdata:
