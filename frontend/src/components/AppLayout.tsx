@@ -5,10 +5,10 @@ import {
   Menu,
   Moon,
   Repeat2,
-  RotateCcw,
   Search,
   Sparkles,
   Sun,
+  UsersRound,
   X,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -17,7 +17,7 @@ const navigation = [
   { id: 'dashboard', label: 'Início', icon: House },
   { id: 'books', label: 'Livros', icon: BookOpen },
   { id: 'loans', label: 'Empréstimos', icon: Repeat2 },
-  { id: 'returns', label: 'Devoluções', icon: RotateCcw },
+  { id: 'developers', label: 'Desenvolvedores', icon: UsersRound },
   { id: 'monitor', label: 'Monitoramento', icon: ChartNoAxesColumn },
 ];
 

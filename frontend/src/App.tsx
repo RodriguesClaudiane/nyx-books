@@ -3,9 +3,9 @@ import { AppLayout } from './components/AppLayout';
 import { LibraryModal } from './components/LibraryModal';
 import { BooksPage } from './pages/BooksPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { DevelopersPage } from './pages/DevelopersPage';
 import { LoansPage } from './pages/LoansPage';
 import { MonitorPage } from './pages/MonitorPage';
-import { ReturnsPage } from './pages/ReturnsPage';
 import { useLibraryData } from './hooks/useLibraryData';
 import { useMonitorData } from './hooks/useMonitorData';
 import type { Book } from './types';
@@ -84,18 +84,11 @@ export default function App() {
           loans={library.loans}
           bookName={bookName}
           bookAuthor={bookAuthor}
+          onReturnLoan={library.returnLoan}
           onNewLoan={openLoanModal}
         />
       )}
-      {page === 'returns' && (
-        <ReturnsPage
-          loans={library.loans}
-          bookName={bookName}
-          bookAuthor={bookAuthor}
-          onReturnLoan={library.returnLoan}
-          onNavigate={navigate}
-        />
-      )}
+      {page === 'developers' && <DevelopersPage />}
       {page === 'monitor' && (
         <MonitorPage
           health={monitor.health}

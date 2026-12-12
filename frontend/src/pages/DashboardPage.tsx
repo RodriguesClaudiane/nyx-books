@@ -74,7 +74,7 @@ export function DashboardPage({
               <span>Registrar empréstimo</span>
               <ChevronRight />
             </button>
-            <button onClick={() => onNavigate('returns')}>
+            <button onClick={() => onNavigate('loans')}>
               <small>03</small>
               <RotateCcw />
               <span>Registrar devolução</span>
