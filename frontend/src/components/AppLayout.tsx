@@ -133,6 +133,13 @@ export function AppLayout({
           </p>
         )}
         {children}
+        <footer className="project-attribution">
+          <p>
+            Projeto desenvolvido pelos alunos do{' '}
+            <strong>IFPE - Campus Igarassu</strong> para a disciplina de{' '}
+            <strong>Administração Avançada de Sistemas Operacionais</strong>.
+          </p>
+        </footer>
       </main>
     </div>
   );

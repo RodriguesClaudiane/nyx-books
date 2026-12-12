@@ -94,13 +94,6 @@ export function DevelopersPage() {
         </div>
       </section>
 
-      <footer className="developers-attribution">
-        <p>
-          Projeto desenvolvido pelos alunos do{' '}
-          <strong>IFPE - Campus Igarassu</strong> para a disciplina de{' '}
-          <strong>Administração Avançada de Sistemas Operacionais</strong>.
-        </p>
-      </footer>
     </div>
   );
 }
