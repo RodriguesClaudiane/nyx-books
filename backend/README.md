@@ -10,10 +10,12 @@ Feita com NestJS, Fastify, Sequelize e PostgreSQL.
 Na raiz do repositório:
 
 ```bash
+./scripts/gen-dev-certs.sh     # só na primeira vez: certificado HTTPS local
 docker compose up -d --build
 ```
 
-- API: http://localhost:9000/api
+- Aplicação: https://localhost:3000. O nginx manda `/` para o frontend e `/api` para a API. O certificado é autoassinado, então o navegador mostra um aviso: clique em "Avançado" e depois em "Continuar".
+- API direto, sem nginx: http://localhost:9000/api
 - Swagger: http://localhost:9000/api/docs (os campos já vêm editáveis: preencha e clique em **Execute**)
 - OpenAPI em JSON: http://localhost:9000/api/docs-json (dá para importar no Postman ou no Insomnia)
 - O container aplica as migrations ao subir (`RUN_MIGRATIONS=true`) e os dados de demonstração (`RUN_SEEDS=true`). O seed roda uma vez só, porque o banco registra os seeders já executados.

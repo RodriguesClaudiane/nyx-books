@@ -2,15 +2,29 @@
 name: nyxbook
 
 services:
+  # Ponto de entrada: https://localhost:3000  (/ -> frontend, /api -> api)
+  # Antes de subir, gere os certificados: ./scripts/gen-dev-certs.sh
+  nginx:
+    build: ./nginx
+    restart: unless-stopped
+    depends_on:
+      - frontend
+      - api
+    ports:
+      - "${APP_PORT:-3000}:8443"
+    volumes:
+      - ./nginx/certs:/etc/nginx/certs:ro
+
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
     container_name: nyxbooks-frontend
-    ports:
-      - "3000:8080"
+    # Sem porta publicada: o acesso é pelo nginx, que também repassa /api.
+    expose:
+      - "8080"
     restart: unless-stopped
-    
+
   db:
     image: postgres:17-alpine
     restart: unless-stopped
