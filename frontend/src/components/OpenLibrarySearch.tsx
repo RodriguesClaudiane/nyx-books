@@ -33,7 +33,7 @@ export function OpenLibrarySearch({
 
   async function searchBooks() {
     if (!query.trim()) {
-      setError('Digite um título ou ISBN para buscar.');
+      setError('Digite um título para buscar.');
       setResults([]);
       return;
     }
@@ -72,7 +72,7 @@ export function OpenLibrarySearch({
         <input
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
-          placeholder="Buscar título ou ISBN na Open Library"
+          placeholder="Buscar título"
         />
         <button
           type="button"
