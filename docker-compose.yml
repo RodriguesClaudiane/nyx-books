@@ -1,29 +1,43 @@
-
+# Base: o que é igual em desenvolvimento e em produção.
+#
+#   Desenvolvimento:  docker compose up -d --build --wait
+#                     (carrega este arquivo + docker-compose.override.yml automaticamente)
+#   Produção:         docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --wait
+#
+# Nenhuma porta é publicada aqui: cada ambiente decide as suas.
 name: nyxbook
 
 services:
-  # Ponto de entrada: https://localhost:3000  (/ -> frontend, /api -> api)
-  # Antes de subir, gere os certificados: ./scripts/gen-dev-certs.sh
+  # Proxy reverso: / -> frontend, /api -> api. Única entrada da aplicação.
   nginx:
-    build: ./nginx
     restart: unless-stopped
     depends_on:
-      - frontend
-      - api
-    ports:
-      - "${APP_PORT:-3000}:8443"
+      frontend:
+        condition: service_healthy
+      api:
+        condition: service_healthy
     volumes:
-      - ./nginx/certs:/etc/nginx/certs:ro
+      - ${NGINX_CERTS_PATH:-./nginx/certs}:/etc/nginx/certs:ro
 
   frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
-    container_name: nyxbooks-frontend
-    # Sem porta publicada: o acesso é pelo nginx, que também repassa /api.
-    expose:
-      - "8080"
     restart: unless-stopped
+
+  api:
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: 9000
+      CORS_ORIGIN: ${CORS_ORIGIN:-https://localhost:3000}
+      APP_TIMEZONE: ${APP_TIMEZONE:-America/Sao_Paulo}
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-nyxbook}
+      DB_PASSWORD: ${DB_PASSWORD:-nyxbook}
+      DB_NAME: ${DB_NAME:-nyxbook}
+      RUN_MIGRATIONS: "true"
+      RUN_SEEDS: ${RUN_SEEDS:-false}
 
   db:
     image: postgres:17-alpine
@@ -32,8 +46,6 @@ services:
       POSTGRES_USER: ${DB_USER:-nyxbook}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-nyxbook}
       POSTGRES_DB: ${DB_NAME:-nyxbook}
-    ports:
-      - "${DB_PORT_HOST:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -41,26 +53,6 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
-
-  api:
-    build: ./backend
-    restart: unless-stopped
-    depends_on:
-      db:
-        condition: service_healthy
-    environment:
-      PORT: 9000
-      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
-      APP_TIMEZONE: ${APP_TIMEZONE:-America/Sao_Paulo}
-      DB_HOST: db
-      DB_PORT: 5432
-      DB_USER: ${DB_USER:-nyxbook}
-      DB_PASSWORD: ${DB_PASSWORD:-nyxbook}
-      DB_NAME: ${DB_NAME:-nyxbook}
-      RUN_MIGRATIONS: "true"
-      RUN_SEEDS: ${RUN_SEEDS:-true}
-    ports:
-      - "${API_PORT:-9000}:9000"
 
 volumes:
   pgdata:

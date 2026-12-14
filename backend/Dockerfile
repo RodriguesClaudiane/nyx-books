@@ -1,5 +1,19 @@
 # syntax=docker/dockerfile:1
 
+# ---------- dev (docker-compose.override.yml) ----------
+# Só as dependências; o código é montado em volume e o Nest recompila a cada alteração.
+FROM node:24-alpine AS dev
+WORKDIR /app
+RUN chown node:node /app
+USER node
+COPY --chown=node:node package.json package-lock.json ./
+RUN npm ci
+EXPOSE 9000 9229
+HEALTHCHECK --interval=10s --timeout=5s --start-period=90s --retries=5 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||9000)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+ENTRYPOINT ["sh", "./docker-entrypoint.sh"]
+CMD ["npm", "run", "start:debug"]
+
 # ---------- build ----------
 FROM node:24-alpine AS build
 WORKDIR /app
