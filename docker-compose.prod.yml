@@ -1,9 +1,11 @@
-﻿name: nyxbook-prod
+name: nyxbook-prod
 
 services:
   # Único ponto de entrada público: HTTP (porta 80 -> redireciona para HTTPS) e HTTPS (porta 443)
+  # As imagens são publicadas no GHCR pelo pipeline (.github/workflows/ci.yml).
+  # IMAGE_TAG: "latest" ou o sha do commit (o deploy usa o sha).
   nginx:
-    build: ./nginx
+    image: ghcr.io/${GHCR_OWNER:-rodriguesclaudiane}/nyx-books-nginx:${IMAGE_TAG:-latest}
     restart: unless-stopped
     depends_on:
       frontend:
@@ -19,9 +21,7 @@ services:
       - nyxbook-net
 
   frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
+    image: ghcr.io/${GHCR_OWNER:-rodriguesclaudiane}/nyx-books-frontend:${IMAGE_TAG:-latest}
     restart: unless-stopped
     expose:
       - "8080"
@@ -46,7 +46,7 @@ services:
       - nyxbook-net
 
   api:
-    build: ./backend
+    image: ghcr.io/${GHCR_OWNER:-rodriguesclaudiane}/nyx-books-api:${IMAGE_TAG:-latest}
     restart: unless-stopped
     depends_on:
       db:

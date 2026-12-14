@@ -1,0 +1,179 @@
+name: CI/CD
+
+# Pull request: testes, build do front e teste de integração.
+# Push na main: tudo isso + publica as imagens no GHCR + deploy + teste pós deploy.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Um deploy por vez; um push novo cancela o pipeline antigo da mesma branch.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Back - lint e testes
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test -- --ci
+      - run: npm run build
+
+  frontend:
+    name: Front - build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      # tsc -b (checagem de tipos) + vite build
+      - run: npm run build
+
+  integration:
+    name: Teste de integração (Compose)
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepara .env e certificado autoassinado
+        run: |
+          cp .env.example .env
+          ./scripts/gen-dev-certs.sh
+      - name: Sobe a stack e espera os healthchecks
+        run: docker compose up -d --build --wait --wait-timeout 300
+      - name: Health + gravação e leitura no banco pela API
+        run: ./scripts/smoke-test.sh https://localhost:3000
+      - name: Logs dos containers (em caso de falha)
+        if: failure()
+        run: docker compose ps -a && docker compose logs --no-color
+      - name: Derruba a stack
+        if: always()
+        run: docker compose down -v
+
+  publish:
+    name: Imagens no GHCR (${{ matrix.name }})
+    needs: integration
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - name: api
+            context: backend
+          - name: frontend
+            context: frontend
+          - name: nginx
+            context: nginx
+    steps:
+      - uses: actions/checkout@v4
+      - name: Nome da imagem (GHCR exige minúsculas)
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nyx-books-${{ matrix.name }}" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:latest
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  deploy:
+    name: Deploy na VM
+    needs: publish
+    # Só roda depois que a variável APP_URL for criada no repositório
+    # (Settings > Secrets and variables > Actions > Variables).
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.APP_URL != ''
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ vars.APP_URL }}
+    env:
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '~/nyx-books' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configura a chave SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+        run: |
+          install -m 700 -d ~/.ssh
+          echo "$SSH_PRIVATE_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
+      - name: Copia o compose de produção para o servidor
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+        run: |
+          ssh -i ~/.ssh/id_deploy "$SSH_USER@$SSH_HOST" "mkdir -p $DEPLOY_PATH"
+          scp -i ~/.ssh/id_deploy docker-compose.prod.yml "$SSH_USER@$SSH_HOST:$DEPLOY_PATH/"
+      - name: docker compose pull e up -d
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # O token vai pelo stdin, para não aparecer na linha de comando do servidor.
+          echo "$GHCR_TOKEN" | ssh -i ~/.ssh/id_deploy "$SSH_USER@$SSH_HOST" \
+            "docker login ghcr.io -u '${{ github.actor }}' --password-stdin"
+          ssh -i ~/.ssh/id_deploy "$SSH_USER@$SSH_HOST" \
+            "set -e
+             cd $DEPLOY_PATH
+             export GHCR_OWNER='${GITHUB_REPOSITORY_OWNER,,}' IMAGE_TAG='${{ github.sha }}'
+             docker compose -f docker-compose.prod.yml pull
+             docker compose -f docker-compose.prod.yml up -d --wait --wait-timeout 300
+             docker logout ghcr.io
+             docker image prune -f"
+
+  post-deploy:
+    name: Teste pós deploy (URL pública)
+    needs: deploy
+    runs-on: ubuntu-latest
+    env:
+      APP_URL: ${{ vars.APP_URL }}
+      # Só "1" se o servidor usar certificado autoassinado (nota menor no R5).
+      CURL_INSECURE: ${{ vars.CURL_INSECURE || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Health, front e leitura na URL pública
+        run: ./scripts/smoke-test.sh "$APP_URL" --read-only
+      - name: HTTP redireciona para HTTPS
+        run: |
+          host="$(echo "$APP_URL" | sed -E 's#^https?://##; s#/.*##')"
+          location="$(curl -sS -o /dev/null -w '%{redirect_url}' "http://$host/")"
+          echo "http://$host/ -> $location"
+          case "$location" in https://*) ;; *) echo "sem redirecionamento para HTTPS"; exit 1 ;; esac
