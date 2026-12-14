@@ -7,6 +7,7 @@
     "build": "nest build",
     "start": "nest start",
     "start:dev": "nest start --watch",
+    "start:debug": "nest start --watch --debug 0.0.0.0:9229",
     "start:prod": "node dist/main.js",
     "lint": "tsc --noEmit",
     "db:migrate": "sequelize-cli db:migrate",

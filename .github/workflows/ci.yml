@@ -56,6 +56,9 @@ jobs:
     name: Teste de integração (Compose)
     needs: [backend, frontend]
     runs-on: ubuntu-latest
+    env:
+      # Configuração de produção, mas com as imagens construídas aqui no runner.
+      COMPOSE: docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.ci.yml
     steps:
       - uses: actions/checkout@v4
       - name: Prepara .env e certificado autoassinado
@@ -63,15 +66,20 @@ jobs:
           cp .env.example .env
           ./scripts/gen-dev-certs.sh
       - name: Sobe a stack e espera os healthchecks
-        run: docker compose up -d --build --wait --wait-timeout 300
+        run: $COMPOSE up -d --build --wait --wait-timeout 300
       - name: Health + gravação e leitura no banco pela API
-        run: ./scripts/smoke-test.sh https://localhost:3000
+        run: ./scripts/smoke-test.sh https://localhost
+      - name: HTTP redireciona para HTTPS
+        run: |
+          location="$(curl -sS -o /dev/null -w '%{redirect_url}' http://localhost/)"
+          echo "http://localhost/ -> $location"
+          case "$location" in https://*) ;; *) exit 1 ;; esac
       - name: Logs dos containers (em caso de falha)
         if: failure()
-        run: docker compose ps -a && docker compose logs --no-color
+        run: $COMPOSE ps -a && $COMPOSE logs --no-color
       - name: Derruba a stack
         if: always()
-        run: docker compose down -v
+        run: $COMPOSE down -v
 
   publish:
     name: Imagens no GHCR (${{ matrix.name }})
@@ -134,13 +142,13 @@ jobs:
           echo "$SSH_PRIVATE_KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
           ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
-      - name: Copia o compose de produção para o servidor
+      - name: Copia os arquivos do Compose (base + produção) para o servidor
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
         run: |
           ssh -i ~/.ssh/id_deploy "$SSH_USER@$SSH_HOST" "mkdir -p $DEPLOY_PATH"
-          scp -i ~/.ssh/id_deploy docker-compose.prod.yml "$SSH_USER@$SSH_HOST:$DEPLOY_PATH/"
+          scp -i ~/.ssh/id_deploy docker-compose.yml docker-compose.prod.yml "$SSH_USER@$SSH_HOST:$DEPLOY_PATH/"
       - name: docker compose pull e up -d
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
@@ -154,8 +162,8 @@ jobs:
             "set -e
              cd $DEPLOY_PATH
              export GHCR_OWNER='${GITHUB_REPOSITORY_OWNER,,}' IMAGE_TAG='${{ github.sha }}'
-             docker compose -f docker-compose.prod.yml pull
-             docker compose -f docker-compose.prod.yml up -d --wait --wait-timeout 300
+             docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
+             docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --wait --wait-timeout 300
              docker logout ghcr.io
              docker image prune -f"
 

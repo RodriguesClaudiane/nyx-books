@@ -106,7 +106,7 @@ openssl version
    docker compose up -d --build --wait
    ```
 
-   A primeira vez demora alguns minutos por causa do build das imagens. No fim, os quatro containers aparecem como `Healthy`. Confira com `docker compose ps`.
+   O comando usa o `docker-compose.yml` (base) e o `docker-compose.override.yml` (desenvolvimento), que o Compose carrega automaticamente. A primeira vez demora alguns minutos por causa da instalação das dependências. No fim, os quatro containers aparecem como `Healthy`. Confira com `docker compose ps`.
 
 5. Acesse:
 
@@ -115,25 +115,38 @@ openssl version
    | Aplicação | https://localhost:3000 |
    | Saúde da API | https://localhost:3000/api/health |
    | Swagger (API direto, sem Nginx) | http://localhost:9000/api/docs |
+   | Front direto no Vite (sem Nginx) | http://localhost:5173 |
    | Banco (cliente SQL) | `localhost:5432`, usuário, senha e banco do `.env` |
 
    O certificado é autoassinado, então o navegador mostra um aviso: clique em **Avançado** e depois em **Continuar**.
 
    Ao subir, a API aplica as migrations e carrega **dados de exemplo** (livros e empréstimos), porque o `.env.example` vem com `RUN_SEEDS=true`.
 
-6. Para ver uma alteração no código, reconstrua só o serviço alterado:
+6. **Altere o código e veja na hora, sem reconstruir a imagem.** As pastas `frontend/` e `backend/` são montadas dentro dos containers:
+
+   - **Front:** edite um arquivo em `frontend/src/` (por exemplo o título em `frontend/src/pages/DevelopersPage.tsx`) e salve. O Vite atualiza o navegador em cerca de 1 segundo, sem recarregar a página.
+   - **Back:** edite um arquivo em `backend/src/` e salve. O Nest recompila e reinicia a API em poucos segundos (acompanhe com `docker compose logs -f api`).
+
+   Só é preciso reconstruir (`docker compose up -d --build`) quando mudar o `package.json` de algum dos dois. Nesse caso, use também `-V` para recriar a pasta `node_modules` do container:
 
    ```bash
-   docker compose up -d --build api        # ou frontend, ou nginx
+   docker compose up -d --build -V --wait
    ```
 
-7. Comandos úteis:
+7. **Depurar a API (opcional):** o debugger do Node fica em `127.0.0.1:9229`. No VS Code, use **Run and Debug > Attach to Node Process** apontando para essa porta.
+
+8. Comandos úteis:
 
    ```bash
+   docker compose ps                       # estado e saúde dos containers
    docker compose logs -f api              # logs da API
    docker compose down                     # para a stack (mantém o banco)
    docker compose down -v                  # para a stack e APAGA o banco
    ```
+
+**Se der erro `ports are not available` ou `address already in use`:** alguma porta (3000, 5173, 5432, 9000 ou 9229) já está em uso no seu computador, por exemplo por um PostgreSQL instalado ou outro projeto. Troque a porta no `.env` (por exemplo `DB_PORT_HOST=15432` e `API_PORT=19000`) e suba de novo.
+
+**Se o front não atualizar sozinho:** acontece quando o projeto está numa pasta do Windows (`/mnt/c/...`). O ideal é clonar dentro do WSL (`~/`). Se não der, coloque `VITE_USE_POLLING=true` no `.env`.
 
 ## Variáveis de ambiente
 
@@ -152,6 +165,7 @@ Em produção, troque todos os valores de exemplo, principalmente `DB_PASSWORD`.
 | `HTTPS_PORT` | Porta HTTPS em produção | `443` |
 | `API_PORT` | Porta da API no `localhost`, só em desenvolvimento | `9000` |
 | `DB_PORT_HOST` | Porta do banco no `localhost`, só em desenvolvimento | `5432` |
+| `VITE_USE_POLLING` | Faz o Vite verificar os arquivos por polling (pastas do Windows), só em desenvolvimento | `false` |
 | `CORS_ORIGIN` | Origens que podem chamar a API (separadas por vírgula) | `https://localhost:3000` |
 | `APP_TIMEZONE` | Fuso usado para calcular atrasos | `America/Sao_Paulo` |
 | `RUN_SEEDS` | Carrega os dados de exemplo ao subir a API | `true` (dev), `false` (produção) |
@@ -164,23 +178,33 @@ Em produção, troque todos os valores de exemplo, principalmente `DB_PASSWORD`.
 
 ## Como rodar em produção
 
-O arquivo `docker-compose.prod.yml` é usado no servidor. Diferenças em relação ao desenvolvimento:
+O Compose está dividido em arquivos:
 
-| | Desenvolvimento (`docker-compose.yml`) | Produção (`docker-compose.prod.yml`) |
+| Arquivo | Para quê |
+|---|---|
+| `docker-compose.yml` | **Base**: o que é igual nos dois ambientes (serviços, variáveis, healthcheck do banco, volume, `depends_on` com `service_healthy`, `restart: unless-stopped`). Não publica portas |
+| `docker-compose.override.yml` | **Desenvolvimento**: carregado automaticamente pelo `docker compose up` |
+| `docker-compose.prod.yml` | **Produção**: usado junto com a base, com `-f` |
+| `docker-compose.ci.yml` | Teste de integração no pipeline: a produção com as imagens construídas no runner |
+
+Diferenças entre os ambientes:
+
+| | Desenvolvimento | Produção |
 |---|---|---|
-| Imagens | Construídas na hora (`build`) | Baixadas do GHCR, publicadas pelo pipeline |
-| Portas | Nginx em `3000`; API e banco também expostos para depuração | Só o Nginx, nas portas 80 e 443 |
+| Imagens | Estágio `dev` dos Dockerfiles, só com as dependências | Imagens finais baixadas do GHCR, publicadas pelo pipeline (sem `build`) |
+| Código | Montado em volume, com recarga automática (Vite e `nest --watch`) | Compilado dentro da imagem |
+| Front | Servidor do Vite | Build estático servido por Nginx |
+| Portas | Nginx em `3000`; API, debugger, Vite e banco só no `127.0.0.1` | Só o Nginx, nas portas 80 e 443 |
 | HTTP | Só HTTPS na porta 3000 | Porta 80 redireciona para 443 |
 | Certificado | Autoassinado (`gen-dev-certs.sh`) | Certificado do domínio, na pasta de `NGINX_CERTS_PATH` |
 | Dados de exemplo | Sim (`RUN_SEEDS=true`) | Não (`RUN_SEEDS=false`) |
 | Variáveis | Têm valor padrão | Obrigatórias: o Compose para com erro se faltar `DB_*` ou `CORS_ORIGIN` |
-| Reinício | `unless-stopped` | `unless-stopped`, e o Nginx espera front e API ficarem saudáveis |
 
 No servidor, com o `.env` de produção e os certificados no lugar:
 
 ```bash
-docker compose -f docker-compose.prod.yml pull
-docker compose -f docker-compose.prod.yml up -d --wait
+docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --wait
 ```
 
 Normalmente esses comandos não são digitados à mão: o pipeline os executa a cada push na `main`.
@@ -202,9 +226,9 @@ flowchart LR
 |---|---|---|
 | `backend` | PR e `main` | `npm ci`, checagem de tipos (`npm run lint`), testes unitários com Jest e build |
 | `frontend` | PR e `main` | `npm ci` e `npm run build` (checagem de tipos + build do Vite) |
-| `integration` | PR e `main` | Sobe a stack inteira com `docker compose up --wait` no runner e roda `scripts/smoke-test.sh`: `/api/health`, front em `/`, e grava, lê e apaga um livro pela API. Se falhar, mostra os logs dos containers |
+| `integration` | PR e `main` | Constrói as imagens e sobe a stack com a configuração de **produção** no runner (`docker compose up --wait`). Roda `scripts/smoke-test.sh` (`/api/health`, front em `/`, e grava, lê e apaga um livro pela API) e confere o redirecionamento de HTTP para HTTPS. Se falhar, mostra os logs dos containers |
 | `publish` | Só `main` | Build das imagens `api`, `frontend` e `nginx` e push para o GHCR com as tags `<sha do commit>` e `latest` |
-| `deploy` | Só `main` | Copia o `docker-compose.prod.yml` para a VM por SSH e roda `docker compose pull` e `up -d --wait` com a tag do commit |
+| `deploy` | Só `main` | Copia o `docker-compose.yml` e o `docker-compose.prod.yml` para a VM por SSH e roda `docker compose pull` e `up -d --wait` com a tag do commit |
 | `post-deploy` | Depois do deploy | Roda o smoke test em modo somente leitura na URL pública e confere se HTTP redireciona para HTTPS |
 
 Os jobs `deploy` e `post-deploy` só rodam quando a variável `APP_URL` está configurada no repositório.
@@ -227,7 +251,7 @@ Cobrem:
 **Teste de integração**, com a stack de desenvolvimento rodando:
 
 ```bash
-./scripts/smoke-test.sh                                    # https://localhost:3000
+./scripts/smoke-test.sh                                    # https://localhost:3000 (desenvolvimento)
 ./scripts/smoke-test.sh https://SEU-DOMINIO --read-only    # só leitura, para produção
 ```
 
@@ -241,7 +265,7 @@ Ele verifica a saúde da API e do banco, o front pelo Nginx e uma gravação e l
 - **Servidor:** Ubuntu com Docker e Compose, usuário comum com `sudo`, login só por chave SSH e `PermitRootLogin no` em `/etc/ssh/sshd_config`.
 - **Firewall:** só as portas 22, 80 e 443 liberadas (no `ufw` e no grupo de segurança do provedor).
 - **HTTPS:** _domínio usado e como o certificado foi emitido (por exemplo Let's Encrypt com certbot)_. Os arquivos `fullchain.pem` e `privkey.pem` ficam na pasta de `NGINX_CERTS_PATH`.
-- **Na VM**, a pasta `~/nyx-books` contém o `.env` de produção (criado à mão, nunca versionado). O `docker-compose.prod.yml` é copiado pelo pipeline.
+- **Na VM**, a pasta `~/nyx-books` contém o `.env` de produção (criado à mão, nunca versionado). Os arquivos do Compose são copiados pelo pipeline.
 
 Configuração no GitHub (**Settings > Secrets and variables > Actions**):
 
@@ -276,7 +300,10 @@ Hoje a aplicação tem:
 - **Upstreams com `resolver` do Docker:** o Nginx resolve `api` e `frontend` a cada requisição, então sobe mesmo que a API ainda não esteja pronta e acompanha a troca de containers no deploy.
 - **Tag do commit no deploy:** o servidor sobe exatamente a imagem testada no pipeline, e dá para voltar a uma versão anterior trocando o `IMAGE_TAG`.
 
-**O que faríamos diferente:** montar o código em volume no ambiente de desenvolvimento desde o início (hot reload), escrever os testes junto com a API em vez de no final, e criar o pipeline logo na primeira semana.
+- **Compose em base + override:** o que é comum fica num arquivo só, e `docker compose up` sem parâmetros já sobe o ambiente de desenvolvimento.
+- **Estágio `dev` nos Dockerfiles:** o desenvolvimento usa o mesmo Dockerfile e a mesma versão do Node da produção, só que parando antes do build.
+
+**O que faríamos diferente:** montar o código em volume no ambiente de desenvolvimento desde o início, escrever os testes junto com a API em vez de no final, e criar o pipeline logo na primeira semana.
 
 ## Problemas encontrados
 
@@ -284,6 +311,8 @@ Hoje a aplicação tem:
 2. **Erro de conexão ao abrir `http://localhost:3000`.** Com o Nginx escutando só HTTPS na porta 3000, um acesso por `http://` recebia `400 The plain HTTP request was sent to HTTPS port`. **Solução:** `error_page 497 =308 https://$http_host$request_uri;` no Nginx, que redireciona para `https://` na mesma porta. No mesmo ajuste, o front deixou de publicar porta própria e passou a ser acessado só pelo Nginx.
 3. **`DELETE` e `PATCH` sem corpo retornavam 400.** O front envia `Content-Type: application/json` mesmo sem corpo, e o Fastify rejeita JSON vazio. **Solução:** um parser de JSON próprio no `main.ts`, que aceita corpo vazio e devolve 400 com mensagem clara quando o JSON é inválido.
 4. **Nginx sem root não iniciava.** Na imagem `nginx-unprivileged`, o processo não pode abrir portas abaixo de 1024 nem gravar em `/var/cache` e `/run`. **Solução:** portas 8080 e 8443 dentro do container, e `pid` e diretórios temporários em `/tmp` no `nginx.conf`.
+
+5. **`ports are not available` ao subir o ambiente de dev.** Ao limitar as portas de depuração ao `127.0.0.1`, a API e o banco não subiram: outro projeto, rodando em um segundo Docker dentro do WSL, já ocupava as portas 5432 e 9000. **Solução:** as portas de depuração são lidas do `.env` (`DB_PORT_HOST` e `API_PORT`), então basta trocá-las sem mexer no Compose.
 
 ## Custos e limpeza
 
@@ -299,7 +328,7 @@ Antes de começar, confira os créditos e o nível gratuito do provedor e crie u
 ```bash
 # Na VM: para a stack e apaga os dados
 cd ~/nyx-books
-docker compose -f docker-compose.prod.yml down -v
+docker compose -f docker-compose.yml -f docker-compose.prod.yml down -v
 ```
 
 Em seguida, no painel do provedor, **exclua a VM, o disco e o IP público**, e no GitHub apague os secrets `SSH_*`.
