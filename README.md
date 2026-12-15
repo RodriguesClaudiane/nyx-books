@@ -322,7 +322,7 @@ Usamos um token de conta, e não um token de projeto, porque a tela de token de 
 O **Grafana** fica em `<URL da aplicação>/grafana` (em produção, https://nyx-books-nginx-production.up.railway.app/grafana), com o usuário `admin` e a senha de `GRAFANA_ADMIN_PASSWORD` (no Railway, `GF_SECURITY_ADMIN_PASSWORD`). Ele já sobe com:
 
 - o **Prometheus** como fonte de dados;
-- a pasta **NyxBook** com o painel **NyxBook - API**: alvos coletados, requisições por segundo e latência p95 por rota, respostas por status, erros 5xx, memória, CPU e atraso do event loop da API.
+- a pasta **NyxBook** com o painel **NyxBook - API**: alvos coletados, total de requisições, requisições por minuto e latência p95 por rota, respostas por status, erros 5xx, memória, CPU e atraso do event loop da API.
 
 O **Prometheus** coleta a cada 15 segundos:
 
