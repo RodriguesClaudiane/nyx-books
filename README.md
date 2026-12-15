@@ -231,7 +231,7 @@ flowchart LR
 | `deploy` | Só `main` | Instala a Railway CLI e roda `railway redeploy` no serviço da API, que baixa de novo a imagem `nyx-books-api:latest` do GHCR |
 | `post-deploy` | Depois do deploy | Espera `/api/health` na URL do Railway responder com o sha do commit (`version`) e o banco `up`, e lê `/api/books` |
 
-O `post-deploy` só roda quando a variável `API_URL` está configurada no repositório.
+O `post-deploy` só testa a URL pública quando a variável `API_URL` está configurada no environment `production`; sem ela, o job termina com um aviso.
 
 ## Testes
 
@@ -268,7 +268,7 @@ Configuração no Railway (feita uma vez):
 3. Variáveis do serviço da API (ficam no Railway, que é onde a aplicação as lê): `DB_HOST=${{Postgres.PGHOST}}`, `DB_PORT=${{Postgres.PGPORT}}`, `DB_USER=${{Postgres.PGUSER}}`, `DB_PASSWORD=${{Postgres.PGPASSWORD}}`, `DB_NAME=${{Postgres.PGDATABASE}}`, `CORS_ORIGIN` e `RUN_SEEDS=false`. As migrations rodam no `docker-entrypoint.sh` a cada deploy.
 4. Gere um domínio público para o serviço (**Settings > Networking**) e um **token de projeto** para o ambiente de produção (**Project Settings > Tokens**).
 
-Configuração no GitHub (**Settings > Secrets and variables > Actions**):
+Configuração no GitHub, no environment **production** (**Settings > Environments > production**). Os jobs `deploy` e `post-deploy` usam esse environment, então os valores precisam estar nele, e não nos secrets do repositório:
 
 | Tipo | Nome | Para quê |
 |---|---|---|
