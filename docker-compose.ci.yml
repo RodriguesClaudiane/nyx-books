@@ -1,0 +1,12 @@
+# Teste de integração no pipeline: a configuração de produção, mas com as imagens
+# construídas no próprio runner (antes de irem para o GHCR).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.ci.yml up -d --build --wait
+
+services:
+  nginx:
+    build: ./nginx
+  frontend:
+    build: ./frontend
+  api:
+    build: ./backend

@@ -1,0 +1,7 @@
+.git
+.gitkeep
+.env
+.env.*
+certs/
+*.pem
+*.key

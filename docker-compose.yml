@@ -1,9 +1,58 @@
-﻿services:
-  frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
-    container_name: nyxbooks-frontend
-    ports:
-      - "3000:80"
+# Base: o que é igual em desenvolvimento e em produção.
+#
+#   Desenvolvimento:  docker compose up -d --build --wait
+#                     (carrega este arquivo + docker-compose.override.yml automaticamente)
+#   Produção:         docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --wait
+#
+# Nenhuma porta é publicada aqui: cada ambiente decide as suas.
+name: nyxbook
+
+services:
+  # Proxy reverso: / -> frontend, /api -> api. Única entrada da aplicação.
+  nginx:
     restart: unless-stopped
+    depends_on:
+      frontend:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    volumes:
+      - ${NGINX_CERTS_PATH:-./nginx/certs}:/etc/nginx/certs:ro
+
+  frontend:
+    restart: unless-stopped
+
+  api:
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: 9000
+      CORS_ORIGIN: ${CORS_ORIGIN:-https://localhost:3000}
+      APP_TIMEZONE: ${APP_TIMEZONE:-America/Sao_Paulo}
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-nyxbook}
+      DB_PASSWORD: ${DB_PASSWORD:-nyxbook}
+      DB_NAME: ${DB_NAME:-nyxbook}
+      RUN_MIGRATIONS: "true"
+      RUN_SEEDS: ${RUN_SEEDS:-false}
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-nyxbook}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-nyxbook}
+      POSTGRES_DB: ${DB_NAME:-nyxbook}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgdata:

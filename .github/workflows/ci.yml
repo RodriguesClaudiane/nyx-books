@@ -1,0 +1,189 @@
+name: CI/CD
+
+# Pull request: testes, build do front e teste de integração.
+# Push na main: tudo isso + publica as imagens no GHCR (tags sha e latest)
+# + redeploy da API no Railway pela Railway CLI + teste pós deploy.
+#
+# Secrets (Settings > Secrets and variables > Actions > Secrets):
+#   RAILWAY_TOKEN       token de projeto do Railway (ambiente de produção)
+#   RAILWAY_SERVICE_ID  ID (ou nome) do serviço da API no Railway
+# Variable (não é segredo):
+#   API_URL             URL pública da API no Railway; liga o teste pós deploy
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Um deploy por vez; um push novo cancela o pipeline antigo da mesma branch.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Back - lint e testes
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test -- --ci
+      - run: npm run build
+
+  frontend:
+    name: Front - build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      # tsc -b (checagem de tipos) + vite build
+      - run: npm run build
+
+  integration:
+    name: Teste de integração (Compose)
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    env:
+      # Configuração de produção, mas com as imagens construídas aqui no runner.
+      COMPOSE: docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.ci.yml
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepara .env e certificado autoassinado
+        run: |
+          cp .env.example .env
+          ./scripts/gen-dev-certs.sh
+      - name: Sobe a stack e espera os healthchecks
+        run: $COMPOSE up -d --build --wait --wait-timeout 300
+      - name: Health + gravação e leitura no banco pela API
+        run: ./scripts/smoke-test.sh https://localhost
+      - name: HTTP redireciona para HTTPS
+        run: |
+          location="$(curl -sS -o /dev/null -w '%{redirect_url}' http://localhost/)"
+          echo "http://localhost/ -> $location"
+          case "$location" in https://*) ;; *) exit 1 ;; esac
+      - name: Logs dos containers (em caso de falha)
+        if: failure()
+        run: $COMPOSE ps -a && $COMPOSE logs --no-color
+      - name: Derruba a stack
+        if: always()
+        run: $COMPOSE down -v
+
+  publish:
+    name: Imagens no GHCR (${{ matrix.name }})
+    needs: integration
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - name: api
+            context: backend
+            build-args: APP_VERSION=${{ github.sha }}
+          - name: frontend
+            context: frontend
+          - name: nginx
+            context: nginx
+    steps:
+      - uses: actions/checkout@v4
+      - name: Nome da imagem (GHCR exige minúsculas)
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nyx-books-${{ matrix.name }}" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          build-args: ${{ matrix.build-args }}
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:latest
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  deploy:
+    name: Deploy no Railway (API)
+    needs: publish
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ vars.API_URL }}
+    env:
+      RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+      RAILWAY_SERVICE_ID: ${{ secrets.RAILWAY_SERVICE_ID }}
+    steps:
+      - name: Confere os secrets do Railway
+        run: |
+          missing=""
+          [ -n "$RAILWAY_TOKEN" ] || missing="$missing RAILWAY_TOKEN"
+          [ -n "$RAILWAY_SERVICE_ID" ] || missing="$missing RAILWAY_SERVICE_ID"
+          if [ -n "$missing" ]; then
+            echo "::error::Secrets ausentes no GitHub:$missing"
+            exit 1
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Instala a Railway CLI
+        run: npm install -g @railway/cli@5 && railway --version
+      # O serviço no Railway usa a imagem ghcr.io/<dono>/nyx-books-api:latest.
+      # Para tags sem versão, o redeploy baixa de novo a tag (o digest novo publicado acima).
+      - name: Redeploy do serviço da API
+        run: railway redeploy --service "$RAILWAY_SERVICE_ID" --yes
+
+  post-deploy:
+    name: Teste pós deploy (API no Railway)
+    needs: deploy
+    # Só roda depois que a variável API_URL for criada no repositório.
+    if: vars.API_URL != ''
+    runs-on: ubuntu-latest
+    env:
+      API_URL: ${{ vars.API_URL }}
+      EXPECTED_VERSION: ${{ github.sha }}
+    steps:
+      - name: Espera a API responder com o commit novo
+        run: |
+          base="${API_URL%/}"
+          # O redeploy volta na hora; a troca de container no Railway leva alguns minutos.
+          for i in $(seq 1 60); do
+            health="$(curl -sS --max-time 10 "$base/api/health" || true)"
+            if echo "$health" | grep -q "\"version\":\"$EXPECTED_VERSION\""; then
+              echo "ok: $health"
+              echo "$health" | grep -q '"database":"up"' || { echo "::error::banco fora do ar: $health"; exit 1; }
+              exit 0
+            fi
+            echo "tentativa $i: $health"
+            sleep 10
+          done
+          echo "::error::A API não passou a responder com a versão $EXPECTED_VERSION em 10 minutos"
+          exit 1
+      - name: Leitura no banco pela API
+        run: curl -sSf --max-time 10 "${API_URL%/}/api/books?limit=1" | grep -q '"meta"'

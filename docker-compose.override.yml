@@ -1,0 +1,47 @@
+# Desenvolvimento: carregado automaticamente junto com docker-compose.yml.
+#
+#   docker compose up -d --build --wait     ->  https://localhost:3000
+#
+# O código do front e do back é montado em volume: ao salvar um arquivo,
+# o Vite atualiza o navegador e o Nest reinicia a API, sem reconstruir a imagem.
+# Portas de depuração (API, debugger, Vite e banco) ficam só no 127.0.0.1.
+
+services:
+  nginx:
+    build: ./nginx
+    ports:
+      - "${APP_PORT:-3000}:8443"
+    volumes:
+      # Encaminha / para o servidor do Vite (frontend:5173) em vez do build estático.
+      - ./nginx/upstreams.dev.conf:/etc/nginx/upstreams.conf:ro
+
+  frontend:
+    build:
+      context: ./frontend
+      target: dev
+    environment:
+      VITE_USE_POLLING: ${VITE_USE_POLLING:-false}
+    volumes:
+      - ./frontend:/app
+      # node_modules fica na imagem (Linux), não na pasta do computador.
+      - /app/node_modules
+    ports:
+      - "127.0.0.1:5173:5173"
+
+  api:
+    build:
+      context: ./backend
+      target: dev
+    environment:
+      NODE_ENV: development
+      RUN_SEEDS: ${RUN_SEEDS:-true}
+    volumes:
+      - ./backend:/app
+      - /app/node_modules
+    ports:
+      - "127.0.0.1:${API_PORT:-9000}:9000"   # API direto e Swagger: http://localhost:9000/api/docs
+      - "127.0.0.1:9229:9229"                # debugger do Node (VS Code: "Attach")
+
+  db:
+    ports:
+      - "127.0.0.1:${DB_PORT_HOST:-5432}:5432"
