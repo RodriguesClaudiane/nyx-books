@@ -18,8 +18,8 @@ Professor orientador: Adriano de Melo França.
 
 | O quê | URL |
 |---|---|
-| Aplicação (HTTPS) | _pendente: preencher após o deploy_ |
-| Painel de monitoramento | _pendente_ |
+| Aplicação (HTTPS) | https://nyx-books-nginx-production.up.railway.app |
+| Painel de monitoramento (Grafana) | https://nyx-books-nginx-production.up.railway.app/grafana |
 | Documentação da API (Swagger) | `<URL da aplicação>/api/docs` |
 
 ## Arquitetura
@@ -30,19 +30,27 @@ flowchart TD
     N -->|/| F[frontend<br/>React estático]
     N -->|/api| A[api<br/>NestJS + Fastify]
     A -->|SQL| D[(db<br/>PostgreSQL + volume)]
+    subgraph M[monitoring]
+        G[Grafana<br/>painéis, com senha]
+        P[Prometheus<br/>métricas]
+    end
+    N -->|/grafana| G
+    G -->|consultas| P
+    P -.->|coleta /metrics| A
     F -.->|busca de livros| OL[Open Library API<br/>externa]
 ```
 
-Todos os containers ficam na mesma rede do Compose e se encontram pelo nome do serviço (`api`, `frontend`, `db`). Só o Nginx publica porta no servidor.
+Todos os containers ficam na mesma rede do Compose e se encontram pelo nome do serviço (`api`, `frontend`, `db`, `monitoring`). Só o Nginx publica porta no servidor.
 
-No Railway a arquitetura é a mesma: só o serviço do Nginx tem domínio público, e ele chega à API e ao front pela rede privada do projeto (`<serviço>.railway.internal`). Veja [Deploy](#deploy).
+No Railway a arquitetura é a mesma: só o serviço do Nginx tem domínio público, e ele chega à API, ao front e ao Grafana pela rede privada do projeto (`<serviço>.railway.internal`). Veja [Deploy](#deploy).
 
 | Serviço | Imagem | Porta interna | Função |
 |---|---|---|---|
-| `nginx` | `nginxinc/nginx-unprivileged:1.28.0-alpine` | 8080 (HTTP) e 8443 (HTTPS) | Única porta pública. Termina o TLS, redireciona HTTP para HTTPS e encaminha `/` para o front e `/api` para a API |
+| `nginx` | `nginxinc/nginx-unprivileged:1.28.0-alpine` | 8080 (HTTP) e 8443 (HTTPS) | Única porta pública. Termina o TLS, redireciona HTTP para HTTPS e encaminha `/` para o front, `/api` para a API e `/grafana` para o Grafana |
 | `frontend` | `nginxinc/nginx-unprivileged:1.28.0-alpine` (build com `node:24.12.0-alpine3.22`) | 8080 | Serve o build estático do React |
 | `api` | `node:24-alpine` | 9000 | API REST de livros, empréstimos, relatórios e `/api/health`. Aplica migrations ao subir |
 | `db` | `postgres:17-alpine` | 5432 | Banco de dados, com os dados em volume nomeado |
+| `monitoring` | `grafana/grafana:13.4.0` com o binário do `prom/prometheus:v3.17.0` | 3000 (Grafana) e 9090 (Prometheus) | Prometheus coleta a cada 15s o `/metrics` da API e do Grafana; Grafana mostra os painéis em `/grafana`, com login. Os dois no mesmo container (veja [Decisões técnicas](#decisões-técnicas)) |
 
 Endpoints principais da API:
 
@@ -174,6 +182,9 @@ Em produção, troque todos os valores de exemplo, principalmente `DB_PASSWORD`.
 | `DB_USER` | Usuário do PostgreSQL | `nyxbook` |
 | `DB_PASSWORD` | Senha do PostgreSQL | `nyxbook` em dev; em produção, uma senha forte |
 | `DB_NAME` | Nome do banco | `nyxbook` |
+| `GRAFANA_ADMIN_PASSWORD` | Senha do usuário `admin` do Grafana. Vazia: login desativado | `nyxbook` em dev; em produção, uma senha forte |
+| `GRAFANA_ROOT_URL` | URL pública do Grafana (o Grafana confere a origem dos formulários) | `https://localhost:3000/grafana/` |
+| `PROMETHEUS_PORT` | Interface do Prometheus no `localhost`, só em desenvolvimento | `9090` |
 | `NGINX_CERTS_PATH` | Pasta com `fullchain.pem` e `privkey.pem` montada no Nginx | `./nginx/certs` |
 | `GHCR_OWNER` | Dono das imagens no GHCR (produção) | `rodriguesclaudiane` |
 | `IMAGE_TAG` | Tag das imagens usadas em produção | `latest` ou o sha do commit |
@@ -228,10 +239,10 @@ flowchart LR
 |---|---|---|
 | `backend` | PR e `main` | `npm ci`, checagem de tipos (`npm run lint`), testes unitários com Jest e build |
 | `frontend` | PR e `main` | `npm ci` e `npm run build` (checagem de tipos + build do Vite) |
-| `integration` | PR e `main` | Constrói as imagens e sobe a stack com a configuração de **produção** no runner (`docker compose up --wait`). Roda `scripts/smoke-test.sh` (`/api/health`, front em `/`, e grava, lê e apaga um livro pela API) e confere o redirecionamento de HTTP para HTTPS. Se falhar, mostra os logs dos containers |
+| `integration` | PR e `main` | Constrói as imagens e sobe a stack com a configuração de **produção** no runner (`docker compose up --wait`). Roda `scripts/smoke-test.sh` (`/api/health`, front em `/`, Grafana em `/grafana`, e grava, lê e apaga um livro pela API) e confere o redirecionamento de HTTP para HTTPS. Se falhar, mostra os logs dos containers |
 | `publish` | Só `main` | Build das imagens `api`, `frontend` e `nginx` e push para o GHCR com as tags `<sha do commit>` e `latest`. A imagem da API leva o sha em `APP_VERSION` |
 | `deploy` | Só `main` | Instala a Railway CLI e roda `railway redeploy --from-source` nos serviços `nyx-books-api`, `nyx-books-frontend` e `nyx-books-nginx` (nessa ordem), que baixam de novo as imagens `latest` do GHCR |
-| `post-deploy` | Depois do deploy | Pela URL pública do Nginx: espera `/api/health` responder com o sha do commit (`version`), roda `scripts/smoke-test.sh --read-only` (API, banco, front e leitura de livros) e confere se HTTP redireciona para HTTPS |
+| `post-deploy` | Depois do deploy | Pela URL pública do Nginx: espera `/api/health` responder com o sha do commit (`version`), roda `scripts/smoke-test.sh --read-only` (API, banco, front, Grafana e leitura de livros) e confere se HTTP redireciona para HTTPS |
 
 O `post-deploy` só testa a URL pública quando a variável `APP_URL` está configurada no environment `production`; sem ela, o job termina com um aviso.
 
@@ -249,6 +260,7 @@ Cobrem:
 - `/api/health`: responde `ok` com o banco no ar e 503 quando o banco cai;
 - serviço de livros: cadastro com todos os exemplares disponíveis, paginação, livro inexistente (404), recálculo dos disponíveis ao mudar o total, bloqueio de redução abaixo dos emprestados e bloqueio de exclusão com empréstimo em aberto;
 - paginação e busca: cálculo de páginas e escape dos curingas do `LIKE`.
+- `/metrics`: métricas do processo no formato do Prometheus e o histograma de requisições HTTP por rota.
 
 **Teste de integração**, com a stack de desenvolvimento rodando:
 
@@ -257,7 +269,7 @@ Cobrem:
 ./scripts/smoke-test.sh https://SEU-DOMINIO --read-only    # só leitura, para produção
 ```
 
-Ele verifica a saúde da API e do banco, o front pelo Nginx e uma gravação e leitura real no banco pela API.
+Ele verifica a saúde da API e do banco, o front e o Grafana pelo Nginx e uma gravação e leitura real no banco pela API.
 
 ## Deploy
 
@@ -270,6 +282,8 @@ flowchart TD
     N -->|/ via rede privada| F[nyx-books-frontend:8080]
     N -->|/api via rede privada| A[nyx-books-api:9000]
     A -->|rede privada| D[(Postgres + volume)]
+    N -->|/grafana via rede privada| M[nyx-books-monitoring<br/>Grafana :3000 + Prometheus :9090]
+    M -.->|/metrics via rede privada| A
 ```
 
 A **mesma imagem do Nginx** serve o Compose e o Railway. Na subida do container, o entrypoint da imagem lê o DNS do `/etc/resolv.conf` (`NGINX_ENTRYPOINT_LOCAL_RESOLVERS`) e gera a configuração a partir de [`nginx/templates/gateway.conf.template`](nginx/templates/gateway.conf.template):
@@ -279,15 +293,17 @@ A **mesma imagem do Nginx** serve o Compose e o Railway. Na subida do container,
 | `NGINX_SERVERS` | `compose`: TLS no Nginx, 8080 redireciona e 8443 serve | `railway`: HTTP na 8080, o TLS fica na borda do Railway |
 | `API_UPSTREAM` | `api:9000` | `${{nyx-books-api.RAILWAY_PRIVATE_DOMAIN}}:9000` |
 | `FRONTEND_UPSTREAM` | `frontend:8080` (no dev, `frontend:5173`) | `${{nyx-books-frontend.RAILWAY_PRIVATE_DOMAIN}}:8080` |
+| `GRAFANA_UPSTREAM` | `monitoring:3000` | `${{nyx-books-monitoring.RAILWAY_PRIVATE_DOMAIN}}:3000` |
 
 Configuração no Railway (feita uma vez), num projeto com um banco **PostgreSQL**:
 
-1. Crie três serviços com origem **Docker Image**: `nyx-books-api`, `nyx-books-frontend` e `nyx-books-nginx`, com as imagens `ghcr.io/rodriguesclaudiane/<nome do serviço>:latest`. Os nomes precisam ser esses: o pipeline faz o redeploy por eles.
-2. O Railway só baixa imagem privada do GHCR no plano Pro. No plano gratuito, deixe os três pacotes **públicos** no GitHub (**Packages > pacote > Package settings > Change visibility**).
+1. Crie quatro serviços com origem **Docker Image** (com o Postgres, são os 5 que o plano gratuito permite): `nyx-books-api`, `nyx-books-frontend`, `nyx-books-monitoring` e `nyx-books-nginx`, com as imagens `ghcr.io/rodriguesclaudiane/<nome do serviço>:latest`. Os nomes precisam ser esses: o pipeline faz o redeploy por eles.
+2. O Railway só baixa imagem privada do GHCR no plano Pro. No plano gratuito, deixe os pacotes **públicos** no GitHub (**Packages > pacote > Package settings > Change visibility**).
 3. Variáveis do `nyx-books-api` (ficam no Railway, que é onde a aplicação as lê): `DB_HOST=${{Postgres.PGHOST}}`, `DB_PORT=${{Postgres.PGPORT}}`, `DB_USER=${{Postgres.PGUSER}}`, `DB_PASSWORD=${{Postgres.PGPASSWORD}}`, `DB_NAME=${{Postgres.PGDATABASE}}`, `PORT=9000` e `RUN_SEEDS=true` para carregar os livros de exemplo (os seeders registrados não rodam de novo). As migrations rodam no `docker-entrypoint.sh` a cada deploy.
-4. Variáveis do `nyx-books-nginx`: `NGINX_SERVERS=railway`, `API_UPSTREAM` e `FRONTEND_UPSTREAM` como na tabela acima. O `nyx-books-frontend` não precisa de variáveis.
-5. **Domínio público só no `nyx-books-nginx`** (**Settings > Networking > Generate Domain**, porta **8080**). A API e o front ficam sem domínio, acessíveis apenas pela rede privada.
-6. Crie um **token de conta** (**Account Settings > Tokens**) para o pipeline.
+4. Variáveis do `nyx-books-nginx`: `NGINX_SERVERS=railway`, `API_UPSTREAM`, `FRONTEND_UPSTREAM` e `GRAFANA_UPSTREAM` como na tabela acima. O `nyx-books-frontend` não precisa de variáveis.
+5. Variáveis do `nyx-books-monitoring`: `API_TARGET=${{nyx-books-api.RAILWAY_PRIVATE_DOMAIN}}:9000`, `GF_SERVER_ROOT_URL=https://${{nyx-books-nginx.RAILWAY_PUBLIC_DOMAIN}}/grafana/` e `GF_SECURITY_ADMIN_PASSWORD`, com uma senha forte criada por quem administra o projeto. Sem essa senha o Grafana sobe com o login desativado. Sem volume: o histórico de métricas recomeça a cada deploy (retenção de 7 dias, `PROMETHEUS_RETENTION`).
+6. **Domínio público só no `nyx-books-nginx`** (**Settings > Networking > Generate Domain**, porta **8080**). Os outros serviços ficam sem domínio, acessíveis apenas pela rede privada.
+7. Crie um **token de conta** (**Account Settings > Tokens**) para o pipeline.
 
 Configuração no GitHub, no environment **production** (**Settings > Environments > production**). Os jobs `deploy` e `post-deploy` usam esse environment, então os valores precisam estar nele, e não nos secrets do repositório:
 
@@ -303,10 +319,23 @@ Usamos um token de conta, e não um token de projeto, porque a tela de token de 
 
 ## Monitoramento
 
-> _Pendente: Prometheus e Grafana ainda não foram adicionados._
+O **Grafana** fica em `<URL da aplicação>/grafana` (em produção, https://nyx-books-nginx-production.up.railway.app/grafana), com o usuário `admin` e a senha de `GRAFANA_ADMIN_PASSWORD` (no Railway, `GF_SECURITY_ADMIN_PASSWORD`). Ele já sobe com:
 
-Hoje a aplicação tem:
-- o endpoint `/api/health`, com o estado da API, do banco e a latência da conexão;
+- o **Prometheus** como fonte de dados;
+- a pasta **NyxBook** com o painel **NyxBook - API**: alvos coletados, requisições por segundo e latência p95 por rota, respostas por status, erros 5xx, memória, CPU e atraso do event loop da API.
+
+O **Prometheus** coleta a cada 15 segundos:
+
+| Alvo | Endereço | O que traz |
+|---|---|---|
+| `nyxbook-api` | `api:9000/metrics` | Processo Node (CPU, memória, heap, event loop, GC) e `http_request_duration_seconds` por método, rota e status |
+| `grafana` | `localhost:3000/grafana/metrics` | Métricas internas do Grafana (mesmo container) |
+| `prometheus` | `localhost:9090` | O próprio Prometheus |
+
+O `/metrics` da API fica fora do prefixo `/api`, e o Nginx bloqueia `/grafana/metrics`: as métricas só são lidas pela rede interna. O Prometheus não tem rota pública; em desenvolvimento a interface dele fica em http://localhost:9090.
+
+Além disso:
+- o endpoint `/api/health`, com o estado da API, do banco, a latência da conexão e o commit em execução (`version`);
 - a página **Monitor** no front, que mostra esses dados;
 - `HEALTHCHECK` em todos os containers (`docker compose ps` mostra o estado).
 
@@ -320,6 +349,7 @@ Hoje a aplicação tem:
 - **Front estático servido por Nginx:** o React vira arquivos estáticos no build, sem servidor Node em produção.
 - **Upstreams com `resolver` lido do container:** o Nginx resolve a API e o front a cada requisição (pelo DNS do Docker no Compose e pelo DNS da rede privada no Railway), então sobe mesmo que a API ainda não esteja pronta e acompanha a troca de containers e de IPs no deploy.
 - **Só o Nginx exposto, também no Railway:** a API e o front não têm domínio público; o único caminho até eles é o proxy, como no Compose.
+- **Prometheus e Grafana no mesmo container:** o plano gratuito do Railway limita o projeto a 5 serviços, e Postgres, API, front e Nginx já ocupam 4. A imagem `monitoring` roda os dois processos; se qualquer um terminar, o container termina junto, para o Railway (ou o Docker, com `restart: unless-stopped`) reiniciá-lo. Num plano com mais serviços, o certo é separá-los.
 - **Deploy por imagem no Railway:** o Railway roda exatamente as imagens testadas no pipeline, e o `post-deploy` confere pelo `version` do `/api/health` que o commit novo está no ar. Para voltar a uma versão anterior, aponte o serviço para a tag `<sha>` desejada.
 
 - **Compose em base + override:** o que é comum fica num arquivo só, e `docker compose up` sem parâmetros já sobe o ambiente de desenvolvimento.
@@ -339,7 +369,7 @@ Hoje a aplicação tem:
 ## Custos e limpeza
 
 O que consome recursos na nuvem:
-- os serviços do Nginx, do front, da API e o PostgreSQL no Railway (cobrados por uso de CPU, memória e disco, descontados dos créditos do plano);
+- os serviços do Nginx, do front, da API, do monitoramento (Prometheus e Grafana) e o PostgreSQL no Railway (cobrados por uso de CPU, memória e disco, descontados dos créditos do plano);
 - o domínio, se for pago.
 
 As imagens no GHCR e os minutos do GitHub Actions são gratuitos para repositórios públicos.

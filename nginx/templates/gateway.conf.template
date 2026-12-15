@@ -4,6 +4,7 @@
 #                          (Docker: 127.0.0.11; Railway: DNS da rede privada)
 #   API_UPSTREAM           host:porta da API      (Compose: api:9000)
 #   FRONTEND_UPSTREAM      host:porta do front    (Compose: frontend:8080)
+#   GRAFANA_UPSTREAM       host:porta do Grafana  (Compose: monitoring:3000)
 #   NGINX_SERVERS          compose (TLS no Nginx, portas 8080 e 8443)
 #                          ou railway (HTTP na 8080; o TLS fica na borda do Railway)
 
@@ -17,6 +18,10 @@ map $host $backend_upstream {
 
 map $host $frontend_upstream {
     default ${FRONTEND_UPSTREAM};
+}
+
+map $host $grafana_upstream {
+    default ${GRAFANA_UPSTREAM};
 }
 
 include /etc/nginx/servers/${NGINX_SERVERS}.conf;

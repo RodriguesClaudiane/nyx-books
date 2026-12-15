@@ -28,6 +28,12 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:?Defina DB_PASSWORD no arquivo .env}
       DB_NAME: ${DB_NAME:?Defina DB_NAME no arquivo .env}
 
+  monitoring:
+    image: ghcr.io/${GHCR_OWNER:-rodriguesclaudiane}/nyx-books-monitoring:${IMAGE_TAG:-latest}
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Defina GRAFANA_ADMIN_PASSWORD no arquivo .env}
+      GF_SERVER_ROOT_URL: "${GRAFANA_ROOT_URL:?Defina GRAFANA_ROOT_URL no arquivo .env, por exemplo https://seu-dominio/grafana/}"
+
   db:
     environment:
       POSTGRES_USER: ${DB_USER:?Defina DB_USER no arquivo .env}

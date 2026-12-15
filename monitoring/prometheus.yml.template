@@ -1,0 +1,22 @@
+# Template: o entrypoint.sh troca ${API_TARGET} pelo endereço da API no ambiente
+# (Compose: api:9000; Railway: nyx-books-api.railway.internal:9000).
+# O Grafana roda no mesmo container, por isso fica em localhost.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ['localhost:9090']
+
+  # /metrics da API (prom-client): processo Node e requisições HTTP por rota.
+  - job_name: nyxbook-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['${API_TARGET}']
+
+  - job_name: grafana
+    metrics_path: /grafana/metrics
+    static_configs:
+      - targets: ['localhost:3000']

@@ -4,6 +4,7 @@ import { SequelizeModule } from '@nestjs/sequelize';
 import { BooksModule } from './books/books.module';
 import { HealthModule } from './health/health.module';
 import { LoansModule } from './loans/loans.module';
+import { MetricsModule } from './metrics/metrics.module';
 import { ReportsModule } from './reports/reports.module';
 
 @Module({
@@ -30,6 +31,7 @@ import { ReportsModule } from './reports/reports.module';
     LoansModule,
     ReportsModule,
     HealthModule,
+    MetricsModule,
   ],
 })
 export class AppModule {}

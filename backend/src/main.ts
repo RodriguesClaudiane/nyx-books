@@ -4,6 +4,7 @@ import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
+import { httpRequestDuration } from './metrics/metrics.registry';
 
 async function bootstrap() {
   // bodyParser: false -> o parser JSON é registrado abaixo.
@@ -26,7 +27,21 @@ async function bootstrap() {
     }
   });
 
-  app.setGlobalPrefix('api');
+  // Mede todas as respostas, inclusive erros e 404. A rota sem correspondência vira
+  // "unmatched", para URLs aleatórias não criarem séries novas no Prometheus.
+  fastify.addHook('onResponse', (request, reply, done) => {
+    const route = request.routeOptions.url ?? 'unmatched';
+    if (route !== '/metrics') {
+      httpRequestDuration.observe(
+        { method: request.method, route, status_code: String(reply.statusCode) },
+        reply.elapsedTime / 1000,
+      );
+    }
+    done();
+  });
+
+  // /metrics fica fora do /api: o Nginx não o publica, só o Prometheus o lê pela rede interna.
+  app.setGlobalPrefix('api', { exclude: ['metrics'] });
   app.enableShutdownHooks();
   app.enableCors({
     origin: (config.get<string>('CORS_ORIGIN') ?? 'http://localhost:5173')

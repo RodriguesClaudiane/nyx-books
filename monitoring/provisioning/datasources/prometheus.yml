@@ -1,0 +1,12 @@
+# Fonte de dados criada na subida do Grafana. O Prometheus roda no mesmo container
+# (PROMETHEUS_URL=http://localhost:9090 por padrão).
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: ${PROMETHEUS_URL}
+    isDefault: true
+    editable: false

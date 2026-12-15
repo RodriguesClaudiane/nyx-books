@@ -10,3 +10,5 @@ services:
     build: ./frontend
   api:
     build: ./backend
+  monitoring:
+    build: ./monitoring

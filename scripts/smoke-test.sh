@@ -11,7 +11,8 @@
 # Verifica:
 #   1. /api/health responde 200 com status "ok" (API e banco no ar);
 #   2. o frontend responde em / através do nginx;
-#   3. (fora do --read-only) grava um livro pela API, lê de volta e apaga.
+#   3. o Grafana responde em /grafana/api/health;
+#   4. (fora do --read-only) grava um livro pela API, lê de volta e apaga.
 #
 # Sai com código diferente de zero na primeira falha, para o pipeline falhar.
 set -eu
@@ -50,6 +51,16 @@ echo "--> Frontend em /"
 code="$($CURL -o /dev/null -w '%{http_code}' "$BASE_URL/")"
 [ "$code" = "200" ] || fail "/ respondeu $code"
 echo "    ok: HTTP $code"
+
+echo "--> Grafana em /grafana"
+i=0
+until grafana="$($CURL -f "$BASE_URL/grafana/api/health" 2>/dev/null)"; do
+  i=$((i + 1))
+  [ "$i" -ge 30 ] && fail "/grafana/api/health não respondeu 200 em 60s"
+  sleep 2
+done
+echo "$grafana" | grep -q '"database": *"ok"' || fail "Grafana sem banco interno: $grafana"
+echo "    ok"
 
 if [ "$MODE" = "--read-only" ]; then
   echo "--> Listagem de livros (somente leitura)"
