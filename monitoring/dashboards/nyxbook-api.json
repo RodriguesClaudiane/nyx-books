@@ -24,7 +24,7 @@
       "gridPos": {
         "x": 0,
         "y": 0,
-        "w": 12,
+        "w": 9,
         "h": 4
       },
       "targets": [
@@ -84,17 +84,17 @@
       "description": "1 = o Prometheus conseguiu ler o /metrics do serviço na última coleta."
     },
     {
-      "id": 2,
+      "id": 10,
       "type": "stat",
-      "title": "Requisições por segundo (total)",
+      "title": "Total de requisições",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 12,
+        "x": 9,
         "y": 0,
-        "w": 6,
+        "w": 5,
         "h": 4
       },
       "targets": [
@@ -104,13 +104,56 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "sum(rate(http_request_duration_seconds_count{job=\"nyxbook-api\",route!=\"unmatched\"}[5m]))",
-          "legendFormat": "req/s"
+          "expr": "sum(http_request_duration_seconds_count{job=\"nyxbook-api\",route!=\"unmatched\"})",
+          "legendFormat": "requisições"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "reqps"
+          "unit": "short",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "graphMode": "area",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "description": "Contador da API desde que ela subiu: aumenta a cada requisição e volta a zero em cada deploy."
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Requisições (últimos 5 min)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 0,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sum(increase(http_request_duration_seconds_count{job=\"nyxbook-api\",route!=\"unmatched\"}[5m]))",
+          "legendFormat": "requisições"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0
         },
         "overrides": []
       },
@@ -132,9 +175,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 18,
+        "x": 19,
         "y": 0,
-        "w": 6,
+        "w": 5,
         "h": 4
       },
       "targets": [
@@ -162,7 +205,8 @@
                 "value": 1
               }
             ]
-          }
+          },
+          "decimals": 0
         },
         "overrides": []
       },
@@ -179,7 +223,7 @@
     {
       "id": 4,
       "type": "timeseries",
-      "title": "Requisições por segundo, por rota",
+      "title": "Requisições por minuto, por rota",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -197,13 +241,15 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "sum by (method, route) (rate(http_request_duration_seconds_count{job=\"nyxbook-api\",route!=\"unmatched\"}[1m]))",
+          "expr": "sum by (method, route) (increase(http_request_duration_seconds_count{job=\"nyxbook-api\",route!=\"unmatched\"}[1m]))",
           "legendFormat": "{{method}} {{route}}"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "reqps"
+          "unit": "short",
+          "decimals": 1,
+          "min": 0
         },
         "overrides": []
       },
@@ -215,7 +261,8 @@
         "tooltip": {
           "mode": "multi"
         }
-      }
+      },
+      "description": "A primeira chamada de cada rota depois de um deploy não aparece aqui (o Prometheus precisa de duas leituras para calcular o aumento), só no total."
     },
     {
       "id": 5,
@@ -262,7 +309,7 @@
     {
       "id": 6,
       "type": "timeseries",
-      "title": "Respostas por status",
+      "title": "Respostas por minuto, por status",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -280,13 +327,15 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "sum by (status_code) (rate(http_request_duration_seconds_count{job=\"nyxbook-api\"}[1m]))",
+          "expr": "sum by (status_code) (increase(http_request_duration_seconds_count{job=\"nyxbook-api\"}[1m]))",
           "legendFormat": "{{status_code}}"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "reqps"
+          "unit": "short",
+          "decimals": 1,
+          "min": 0
         },
         "overrides": []
       },
