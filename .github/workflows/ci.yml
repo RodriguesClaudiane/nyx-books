@@ -2,9 +2,10 @@ name: CI/CD
 
 # Pull request: testes, build do front e teste de integração.
 # Push na main: tudo isso + publica as imagens no GHCR (tags sha e latest)
-# + redeploy no Railway (API, front e Nginx) pela Railway CLI + teste pós deploy.
+# + redeploy no Railway (API, front, monitoramento e Nginx) pela Railway CLI
+# + teste pós deploy.
 #
-# No Railway só o Nginx tem domínio público; API e front ficam na rede privada.
+# No Railway só o Nginx tem domínio público; os outros serviços ficam na rede privada.
 #
 # Configuração no environment "production" (Settings > Environments > production),
 # lida pelos jobs deploy e post-deploy:
@@ -108,6 +109,8 @@ jobs:
             context: frontend
           - name: nginx
             context: nginx
+          - name: monitoring
+            context: monitoring
     steps:
       - uses: actions/checkout@v7
       - name: Nome da imagem (GHCR exige minúsculas)
@@ -131,7 +134,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
   deploy:
-    name: Deploy no Railway (API, front e Nginx)
+    name: Deploy no Railway
     needs: publish
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -142,8 +145,9 @@ jobs:
       RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
       RAILWAY_PROJECT_ID: ${{ secrets.RAILWAY_PROJECT_ID }}
       # Nomes dos serviços no projeto do Railway (não são segredo). O Nginx vai por
-      # último, depois que a API e o front novos já estão no ar.
-      RAILWAY_SERVICES: nyx-books-api nyx-books-frontend nyx-books-nginx
+      # último, depois que os serviços por trás dele já estão no ar.
+      RAILWAY_SERVICES: >-
+        nyx-books-api nyx-books-frontend nyx-books-monitoring nyx-books-nginx
     steps:
       - name: Confere os secrets do Railway
         run: |
@@ -213,7 +217,7 @@ jobs:
           done
           echo "::error::A API não passou a responder com a versão $EXPECTED_VERSION em 10 minutos"
           exit 1
-      - name: Health, front e leitura no banco pela URL pública
+      - name: Health, front, Grafana e leitura no banco pela URL pública
         if: steps.config.outputs.skip != 'true'
         run: ./scripts/smoke-test.sh "$APP_URL" --read-only
       - name: HTTP redireciona para HTTPS

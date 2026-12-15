@@ -39,6 +39,14 @@ services:
       RUN_MIGRATIONS: "true"
       RUN_SEEDS: ${RUN_SEEDS:-false}
 
+  # Prometheus (coleta o /metrics da API) e Grafana (painéis em /grafana, pelo Nginx)
+  # no mesmo container. Sem GRAFANA_ADMIN_PASSWORD o login do Grafana fica desativado.
+  monitoring:
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-https://localhost:3000/grafana/}
+
   db:
     image: postgres:17-alpine
     restart: unless-stopped

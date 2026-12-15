@@ -8,12 +8,13 @@ COPY --chown=101:101 nginx.conf proxy-locations.conf /etc/nginx/
 COPY --chown=101:101 servers /etc/nginx/servers
 COPY --chown=101:101 templates /etc/nginx/templates
 
-# Valores do Compose. No Railway, o serviço sobrescreve NGINX_SERVERS, API_UPSTREAM e
-# FRONTEND_UPSTREAM (veja templates/gateway.conf.template).
+# Valores do Compose. No Railway, o serviço sobrescreve NGINX_SERVERS e os *_UPSTREAM
+# (veja templates/gateway.conf.template).
 ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 \
     NGINX_SERVERS=compose \
     API_UPSTREAM=api:9000 \
-    FRONTEND_UPSTREAM=frontend:8080
+    FRONTEND_UPSTREAM=frontend:8080 \
+    GRAFANA_UPSTREAM=monitoring:3000
 
 USER 101:101
 
