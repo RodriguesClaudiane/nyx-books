@@ -7,9 +7,9 @@ import {
   RotateCcw,
   Sparkles,
   ChartNoAxesColumn,
-} from 'lucide-react';
-import { LoanRow } from '../components/LoanRow';
-import type { Loan } from '../types';
+} from "lucide-react";
+import { LoanRow } from "../components/LoanRow";
+import type { Loan } from "../types";
 
 type DashboardPageProps = {
   loans: Loan[];
@@ -36,7 +36,7 @@ export function DashboardPage({
           <h1>
             Bem-vindo ao
             <br />
-            <span>NyxBook</span>
+            <span>IFPE Canmpus Igarassu!</span>
           </h1>
           <p className="subtitle">
             Gerencie seu acervo de forma simples e eficiente.
@@ -74,13 +74,13 @@ export function DashboardPage({
               <span>Registrar empréstimo</span>
               <ChevronRight />
             </button>
-            <button onClick={() => onNavigate('loans')}>
+            <button onClick={() => onNavigate("loans")}>
               <small>03</small>
               <RotateCcw />
               <span>Registrar devolução</span>
               <ChevronRight />
             </button>
-            <button onClick={() => onNavigate('monitor')}>
+            <button onClick={() => onNavigate("monitor")}>
               <small>04</small>
               <ChartNoAxesColumn />
               <span>Ver relatórios</span>
@@ -92,7 +92,7 @@ export function DashboardPage({
           <div className="panel-title">
             <Clock3 />
             <h3>Últimos Empréstimos</h3>
-            <button className="see-all" onClick={() => onNavigate('loans')}>
+            <button className="see-all" onClick={() => onNavigate("loans")}>
               Ver todos <ArrowUpRight size={15} />
             </button>
           </div>
