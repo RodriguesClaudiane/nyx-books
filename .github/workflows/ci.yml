@@ -6,8 +6,9 @@ name: CI/CD
 #
 # Configuração no environment "production" (Settings > Environments > production),
 # lida pelos jobs deploy e post-deploy:
-#   Secret   RAILWAY_TOKEN       token de projeto do Railway (ambiente de produção)
-#   Secret   RAILWAY_SERVICE_ID  ID (ou nome) do serviço da API no Railway
+#   Secret   RAILWAY_API_TOKEN   token de conta do Railway, usado pela CLI
+#   Secret   RAILWAY_PROJECT_ID  ID do projeto no Railway
+#   Secret   RAILWAY_SERVICE_ID  ID do serviço da API no Railway
 #   Variable API_URL             URL pública da API no Railway; liga o teste pós deploy
 on:
   push:
@@ -137,13 +138,15 @@ jobs:
       name: production
       url: ${{ vars.API_URL }}
     env:
-      RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+      RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
+      RAILWAY_PROJECT_ID: ${{ secrets.RAILWAY_PROJECT_ID }}
       RAILWAY_SERVICE_ID: ${{ secrets.RAILWAY_SERVICE_ID }}
     steps:
       - name: Confere os secrets do Railway
         run: |
           missing=""
-          [ -n "$RAILWAY_TOKEN" ] || missing="$missing RAILWAY_TOKEN"
+          [ -n "$RAILWAY_API_TOKEN" ] || missing="$missing RAILWAY_API_TOKEN"
+          [ -n "$RAILWAY_PROJECT_ID" ] || missing="$missing RAILWAY_PROJECT_ID"
           [ -n "$RAILWAY_SERVICE_ID" ] || missing="$missing RAILWAY_SERVICE_ID"
           if [ -n "$missing" ]; then
             echo "::error::Secrets ausentes no GitHub:$missing"
@@ -155,9 +158,17 @@ jobs:
       - name: Instala a Railway CLI
         run: npm install -g @railway/cli@5 && railway --version
       # O serviço no Railway usa a imagem ghcr.io/<dono>/nyx-books-api:latest.
-      # Para tags sem versão, o redeploy baixa de novo a tag (o digest novo publicado acima).
+      # Sem --from-source o Railway só reinicia a imagem que já tem; com ele, baixa
+      # de novo a tag latest (o digest publicado acima). O token de conta não traz
+      # projeto nem ambiente, por isso os dois vão explícitos.
       - name: Redeploy do serviço da API
-        run: railway redeploy --service "$RAILWAY_SERVICE_ID" --yes
+        run: |
+          railway redeploy \
+            --project "$RAILWAY_PROJECT_ID" \
+            --environment production \
+            --service "$RAILWAY_SERVICE_ID" \
+            --from-source \
+            --yes
 
   post-deploy:
     name: Teste pós deploy (API no Railway)

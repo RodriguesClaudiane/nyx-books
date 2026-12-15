@@ -265,18 +265,21 @@ Configuração no Railway (feita uma vez):
 
 1. Crie um projeto com um banco **PostgreSQL** e um serviço da API com origem **Docker Image**: `ghcr.io/rodriguesclaudiane/nyx-books-api:latest`.
 2. O Railway só baixa imagem privada do GHCR no plano Pro (com um PAT clássico como credencial). No plano gratuito, deixe o pacote `nyx-books-api` **público** no GitHub (**Packages > nyx-books-api > Package settings > Change visibility**).
-3. Variáveis do serviço da API (ficam no Railway, que é onde a aplicação as lê): `DB_HOST=${{Postgres.PGHOST}}`, `DB_PORT=${{Postgres.PGPORT}}`, `DB_USER=${{Postgres.PGUSER}}`, `DB_PASSWORD=${{Postgres.PGPASSWORD}}`, `DB_NAME=${{Postgres.PGDATABASE}}`, `CORS_ORIGIN` e `RUN_SEEDS=false`. As migrations rodam no `docker-entrypoint.sh` a cada deploy.
-4. Gere um domínio público para o serviço (**Settings > Networking**) e um **token de projeto** para o ambiente de produção (**Project Settings > Tokens**).
+3. Variáveis do serviço da API (ficam no Railway, que é onde a aplicação as lê): `DB_HOST=${{Postgres.PGHOST}}`, `DB_PORT=${{Postgres.PGPORT}}`, `DB_USER=${{Postgres.PGUSER}}`, `DB_PASSWORD=${{Postgres.PGPASSWORD}}`, `DB_NAME=${{Postgres.PGDATABASE}}`, `PORT=8080` (a porta para onde o domínio do Railway encaminha) e `RUN_SEEDS=true` para carregar os livros de exemplo (os seeders registrados não rodam de novo). As migrations rodam no `docker-entrypoint.sh` a cada deploy.
+4. Gere um domínio público para o serviço (**Settings > Networking**) e um **token de conta** (**Account Settings > Tokens**).
 
 Configuração no GitHub, no environment **production** (**Settings > Environments > production**). Os jobs `deploy` e `post-deploy` usam esse environment, então os valores precisam estar nele, e não nos secrets do repositório:
 
 | Tipo | Nome | Para quê |
 |---|---|---|
-| Secret | `RAILWAY_TOKEN` | Token de projeto do Railway (ambiente de produção), usado pela CLI |
+| Secret | `RAILWAY_API_TOKEN` | Token de conta do Railway (**Account Settings > Tokens**), usado pela CLI |
+| Secret | `RAILWAY_PROJECT_ID` | ID do projeto no Railway (aparece na URL, depois de `/project/`) |
 | Secret | `RAILWAY_SERVICE_ID` | ID do serviço da API no Railway (aparece em **Settings** do serviço) |
 | Variable | `API_URL` | URL pública da API no Railway; liga o teste pós deploy |
 
-O `GITHUB_TOKEN` é criado automaticamente pelo GitHub e usado para publicar as imagens no GHCR. Sem os dois secrets do Railway, o job `deploy` falha com a mensagem dos secrets ausentes.
+O `GITHUB_TOKEN` é criado automaticamente pelo GitHub e usado para publicar as imagens no GHCR. Sem os três secrets do Railway, o job `deploy` falha com a mensagem dos secrets ausentes.
+
+Usamos um token de conta, e não um token de projeto, porque a tela de token de projeto ficou bloqueada na nossa conta de teste do Railway. O token de conta dá acesso a todos os projetos da conta: revogue-o depois da avaliação.
 
 ## Monitoramento
 
@@ -320,7 +323,7 @@ O que consome recursos na nuvem:
 
 As imagens no GHCR e os minutos do GitHub Actions são gratuitos para repositórios públicos.
 
-Antes de começar, confira os créditos do plano do Railway e configure um **limite de gasto** (**Workspace > Usage**). **Depois da avaliação**, desligue tudo: no Railway, **apague o projeto** (**Project Settings > Danger > Delete project**), que remove a API e o banco, e no GitHub apague os secrets `RAILWAY_*` e revogue o token de projeto.
+Antes de começar, confira os créditos do plano do Railway e configure um **limite de gasto** (**Workspace > Usage**). **Depois da avaliação**, desligue tudo: no Railway, **apague o projeto** (**Project Settings > Danger > Delete project**), que remove a API e o banco, e no GitHub apague os secrets `RAILWAY_*` e revogue o token de conta (**Account Settings > Tokens**).
 
 ## Contribuição de cada integrante
 
