@@ -41,6 +41,11 @@ COPY --chown=node:node package.json .sequelizerc ./
 COPY --chown=node:node database ./database
 COPY --chown=node:node --chmod=755 docker-entrypoint.sh ./
 
+# SHA do commit, passado pelo pipeline; aparece em /api/health para o pós deploy
+# confirmar que o Railway está rodando a imagem nova. Fica no fim para não invalidar o cache.
+ARG APP_VERSION=dev
+ENV APP_VERSION=$APP_VERSION
+
 USER node
 EXPOSE 9000
 

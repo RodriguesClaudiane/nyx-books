@@ -1,7 +1,14 @@
 name: CI/CD
 
 # Pull request: testes, build do front e teste de integração.
-# Push na main: tudo isso + publica as imagens no GHCR + deploy + teste pós deploy.
+# Push na main: tudo isso + publica as imagens no GHCR (tags sha e latest)
+# + redeploy da API no Railway pela Railway CLI + teste pós deploy.
+#
+# Secrets (Settings > Secrets and variables > Actions > Secrets):
+#   RAILWAY_TOKEN       token de projeto do Railway (ambiente de produção)
+#   RAILWAY_SERVICE_ID  ID (ou nome) do serviço da API no Railway
+# Variable (não é segredo):
+#   API_URL             URL pública da API no Railway; liga o teste pós deploy
 on:
   push:
     branches: [main]
@@ -94,6 +101,7 @@ jobs:
         include:
           - name: api
             context: backend
+            build-args: APP_VERSION=${{ github.sha }}
           - name: frontend
             context: frontend
           - name: nginx
@@ -111,6 +119,7 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.context }}
+          build-args: ${{ matrix.build-args }}
           push: true
           tags: |
             ${{ env.IMAGE }}:${{ github.sha }}
@@ -120,68 +129,61 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
   deploy:
-    name: Deploy na VM
+    name: Deploy no Railway (API)
     needs: publish
-    # Só roda depois que a variável APP_URL for criada no repositório
-    # (Settings > Secrets and variables > Actions > Variables).
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.APP_URL != ''
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment:
       name: production
-      url: ${{ vars.APP_URL }}
+      url: ${{ vars.API_URL }}
     env:
-      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '~/nyx-books' }}
+      RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+      RAILWAY_SERVICE_ID: ${{ secrets.RAILWAY_SERVICE_ID }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Configura a chave SSH
-        env:
-          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-          SSH_HOST: ${{ secrets.SSH_HOST }}
+      - name: Confere os secrets do Railway
         run: |
-          install -m 700 -d ~/.ssh
-          echo "$SSH_PRIVATE_KEY" > ~/.ssh/id_deploy
-          chmod 600 ~/.ssh/id_deploy
-          ssh-keyscan -H "$SSH_HOST" >> ~/.ssh/known_hosts
-      - name: Copia os arquivos do Compose (base + produção) para o servidor
-        env:
-          SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_USER: ${{ secrets.SSH_USER }}
-        run: |
-          ssh -i ~/.ssh/id_deploy "$SSH_USER@$SSH_HOST" "mkdir -p $DEPLOY_PATH"
-          scp -i ~/.ssh/id_deploy docker-compose.yml docker-compose.prod.yml "$SSH_USER@$SSH_HOST:$DEPLOY_PATH/"
-      - name: docker compose pull e up -d
-        env:
-          SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_USER: ${{ secrets.SSH_USER }}
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          # O token vai pelo stdin, para não aparecer na linha de comando do servidor.
-          echo "$GHCR_TOKEN" | ssh -i ~/.ssh/id_deploy "$SSH_USER@$SSH_HOST" \
-            "docker login ghcr.io -u '${{ github.actor }}' --password-stdin"
-          ssh -i ~/.ssh/id_deploy "$SSH_USER@$SSH_HOST" \
-            "set -e
-             cd $DEPLOY_PATH
-             export GHCR_OWNER='${GITHUB_REPOSITORY_OWNER,,}' IMAGE_TAG='${{ github.sha }}'
-             docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
-             docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --wait --wait-timeout 300
-             docker logout ghcr.io
-             docker image prune -f"
+          missing=""
+          [ -n "$RAILWAY_TOKEN" ] || missing="$missing RAILWAY_TOKEN"
+          [ -n "$RAILWAY_SERVICE_ID" ] || missing="$missing RAILWAY_SERVICE_ID"
+          if [ -n "$missing" ]; then
+            echo "::error::Secrets ausentes no GitHub:$missing"
+            exit 1
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Instala a Railway CLI
+        run: npm install -g @railway/cli@5 && railway --version
+      # O serviço no Railway usa a imagem ghcr.io/<dono>/nyx-books-api:latest.
+      # Para tags sem versão, o redeploy baixa de novo a tag (o digest novo publicado acima).
+      - name: Redeploy do serviço da API
+        run: railway redeploy --service "$RAILWAY_SERVICE_ID" --yes
 
   post-deploy:
-    name: Teste pós deploy (URL pública)
+    name: Teste pós deploy (API no Railway)
     needs: deploy
+    # Só roda depois que a variável API_URL for criada no repositório.
+    if: vars.API_URL != ''
     runs-on: ubuntu-latest
     env:
-      APP_URL: ${{ vars.APP_URL }}
-      # Só "1" se o servidor usar certificado autoassinado (nota menor no R5).
-      CURL_INSECURE: ${{ vars.CURL_INSECURE || '0' }}
+      API_URL: ${{ vars.API_URL }}
+      EXPECTED_VERSION: ${{ github.sha }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Health, front e leitura na URL pública
-        run: ./scripts/smoke-test.sh "$APP_URL" --read-only
-      - name: HTTP redireciona para HTTPS
+      - name: Espera a API responder com o commit novo
         run: |
-          host="$(echo "$APP_URL" | sed -E 's#^https?://##; s#/.*##')"
-          location="$(curl -sS -o /dev/null -w '%{redirect_url}' "http://$host/")"
-          echo "http://$host/ -> $location"
-          case "$location" in https://*) ;; *) echo "sem redirecionamento para HTTPS"; exit 1 ;; esac
+          base="${API_URL%/}"
+          # O redeploy volta na hora; a troca de container no Railway leva alguns minutos.
+          for i in $(seq 1 60); do
+            health="$(curl -sS --max-time 10 "$base/api/health" || true)"
+            if echo "$health" | grep -q "\"version\":\"$EXPECTED_VERSION\""; then
+              echo "ok: $health"
+              echo "$health" | grep -q '"database":"up"' || { echo "::error::banco fora do ar: $health"; exit 1; }
+              exit 0
+            fi
+            echo "tentativa $i: $health"
+            sleep 10
+          done
+          echo "::error::A API não passou a responder com a versão $EXPECTED_VERSION em 10 minutos"
+          exit 1
+      - name: Leitura no banco pela API
+        run: curl -sSf --max-time 10 "${API_URL%/}/api/books?limit=1" | grep -q '"meta"'

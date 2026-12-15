@@ -29,6 +29,8 @@ export class HealthController {
     const body = {
       status: database === 'up' ? 'ok' : 'error',
       api: 'up',
+      // Commit da imagem (build-arg APP_VERSION no pipeline); o pós deploy confere este valor.
+      version: process.env.APP_VERSION ?? 'dev',
       database,
       databaseLatencyMs: Date.now() - started,
       uptimeSeconds: Math.round(process.uptime()),

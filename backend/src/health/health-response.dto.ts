@@ -7,6 +7,9 @@ export class HealthResponseDto {
   @ApiProperty({ enum: ['up'], example: 'up' })
   api: 'up';
 
+  @ApiProperty({ description: 'SHA do commit da imagem em execução (`dev` fora do pipeline)', example: '84f129d...' })
+  version: string;
+
   @ApiProperty({ enum: ['up', 'down'], example: 'up' })
   database: 'up' | 'down';
 

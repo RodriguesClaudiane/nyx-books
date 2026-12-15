@@ -24,6 +24,7 @@ describe('HealthController', () => {
     expect(body.status).toBe('ok');
     expect(body.api).toBe('up');
     expect(body.database).toBe('up');
+    expect(typeof body.version).toBe('string');
     expect(typeof body.databaseLatencyMs).toBe('number');
   });
 

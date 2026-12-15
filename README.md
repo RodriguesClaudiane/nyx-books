@@ -207,7 +207,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --wait
 ```
 
-Normalmente esses comandos não são digitados à mão: o pipeline os executa a cada push na `main`.
+Isso serve para rodar a stack de produção completa numa máquina própria. O deploy automático do pipeline vai para o Railway (veja [Deploy](#deploy)).
 
 ## Pipeline de CI/CD
 
@@ -218,7 +218,7 @@ flowchart LR
     B[backend<br/>lint, testes, build] --> I[integration<br/>Compose + smoke test]
     F[frontend<br/>tsc + vite build] --> I
     I --> P[publish<br/>imagens no GHCR]
-    P --> D[deploy<br/>SSH na VM]
+    P --> D[deploy<br/>Railway CLI: redeploy da API]
     D --> T[post-deploy<br/>teste na URL pública]
 ```
 
@@ -227,11 +227,11 @@ flowchart LR
 | `backend` | PR e `main` | `npm ci`, checagem de tipos (`npm run lint`), testes unitários com Jest e build |
 | `frontend` | PR e `main` | `npm ci` e `npm run build` (checagem de tipos + build do Vite) |
 | `integration` | PR e `main` | Constrói as imagens e sobe a stack com a configuração de **produção** no runner (`docker compose up --wait`). Roda `scripts/smoke-test.sh` (`/api/health`, front em `/`, e grava, lê e apaga um livro pela API) e confere o redirecionamento de HTTP para HTTPS. Se falhar, mostra os logs dos containers |
-| `publish` | Só `main` | Build das imagens `api`, `frontend` e `nginx` e push para o GHCR com as tags `<sha do commit>` e `latest` |
-| `deploy` | Só `main` | Copia o `docker-compose.yml` e o `docker-compose.prod.yml` para a VM por SSH e roda `docker compose pull` e `up -d --wait` com a tag do commit |
-| `post-deploy` | Depois do deploy | Roda o smoke test em modo somente leitura na URL pública e confere se HTTP redireciona para HTTPS |
+| `publish` | Só `main` | Build das imagens `api`, `frontend` e `nginx` e push para o GHCR com as tags `<sha do commit>` e `latest`. A imagem da API leva o sha em `APP_VERSION` |
+| `deploy` | Só `main` | Instala a Railway CLI e roda `railway redeploy` no serviço da API, que baixa de novo a imagem `nyx-books-api:latest` do GHCR |
+| `post-deploy` | Depois do deploy | Espera `/api/health` na URL do Railway responder com o sha do commit (`version`) e o banco `up`, e lê `/api/books` |
 
-Os jobs `deploy` e `post-deploy` só rodam quando a variável `APP_URL` está configurada no repositório.
+O `post-deploy` só roda quando a variável `API_URL` está configurada no repositório.
 
 ## Testes
 
@@ -259,26 +259,24 @@ Ele verifica a saúde da API e do banco, o front pelo Nginx e uma gravação e l
 
 ## Deploy
 
-> _Pendente: preencher depois de criar o servidor._
+A API roda no **Railway**, a partir da imagem publicada pelo pipeline no GHCR. O GitHub Actions não faz build no Railway: ele publica a imagem e manda o Railway fazer o redeploy pela CLI.
 
-- **Onde está hospedado:** _provedor, região e tipo de VM_.
-- **Servidor:** Ubuntu com Docker e Compose, usuário comum com `sudo`, login só por chave SSH e `PermitRootLogin no` em `/etc/ssh/sshd_config`.
-- **Firewall:** só as portas 22, 80 e 443 liberadas (no `ufw` e no grupo de segurança do provedor).
-- **HTTPS:** _domínio usado e como o certificado foi emitido (por exemplo Let's Encrypt com certbot)_. Os arquivos `fullchain.pem` e `privkey.pem` ficam na pasta de `NGINX_CERTS_PATH`.
-- **Na VM**, a pasta `~/nyx-books` contém o `.env` de produção (criado à mão, nunca versionado). Os arquivos do Compose são copiados pelo pipeline.
+Configuração no Railway (feita uma vez):
+
+1. Crie um projeto com um banco **PostgreSQL** e um serviço da API com origem **Docker Image**: `ghcr.io/rodriguesclaudiane/nyx-books-api:latest`.
+2. O Railway só baixa imagem privada do GHCR no plano Pro (com um PAT clássico como credencial). No plano gratuito, deixe o pacote `nyx-books-api` **público** no GitHub (**Packages > nyx-books-api > Package settings > Change visibility**).
+3. Variáveis do serviço da API (ficam no Railway, que é onde a aplicação as lê): `DB_HOST=${{Postgres.PGHOST}}`, `DB_PORT=${{Postgres.PGPORT}}`, `DB_USER=${{Postgres.PGUSER}}`, `DB_PASSWORD=${{Postgres.PGPASSWORD}}`, `DB_NAME=${{Postgres.PGDATABASE}}`, `CORS_ORIGIN` e `RUN_SEEDS=false`. As migrations rodam no `docker-entrypoint.sh` a cada deploy.
+4. Gere um domínio público para o serviço (**Settings > Networking**) e um **token de projeto** para o ambiente de produção (**Project Settings > Tokens**).
 
 Configuração no GitHub (**Settings > Secrets and variables > Actions**):
 
 | Tipo | Nome | Para quê |
 |---|---|---|
-| Secret | `SSH_HOST` | Endereço da VM |
-| Secret | `SSH_USER` | Usuário de deploy na VM |
-| Secret | `SSH_PRIVATE_KEY` | Chave privada SSH do usuário de deploy |
-| Variable | `APP_URL` | URL pública em HTTPS; liga os jobs de deploy |
-| Variable | `DEPLOY_PATH` | Pasta do projeto na VM (padrão `~/nyx-books`) |
-| Variable | `CURL_INSECURE` | `1` só se o certificado for autoassinado |
+| Secret | `RAILWAY_TOKEN` | Token de projeto do Railway (ambiente de produção), usado pela CLI |
+| Secret | `RAILWAY_SERVICE_ID` | ID do serviço da API no Railway (aparece em **Settings** do serviço) |
+| Variable | `API_URL` | URL pública da API no Railway; liga o teste pós deploy |
 
-O `GITHUB_TOKEN` é criado automaticamente pelo GitHub e usado para publicar e baixar as imagens do GHCR.
+O `GITHUB_TOKEN` é criado automaticamente pelo GitHub e usado para publicar as imagens no GHCR. Sem os dois secrets do Railway, o job `deploy` falha com a mensagem dos secrets ausentes.
 
 ## Monitoramento
 
@@ -298,7 +296,7 @@ Hoje a aplicação tem:
 - **Nada roda como root:** a API usa o usuário `node`, e o front e o proxy usam `nginx-unprivileged` (usuário 101). Por isso o Nginx escuta nas portas 8080 e 8443 dentro do container, e o Compose mapeia para 80 e 443.
 - **Front estático servido por Nginx:** o React vira arquivos estáticos no build, sem servidor Node em produção.
 - **Upstreams com `resolver` do Docker:** o Nginx resolve `api` e `frontend` a cada requisição, então sobe mesmo que a API ainda não esteja pronta e acompanha a troca de containers no deploy.
-- **Tag do commit no deploy:** o servidor sobe exatamente a imagem testada no pipeline, e dá para voltar a uma versão anterior trocando o `IMAGE_TAG`.
+- **Deploy por imagem no Railway:** o Railway roda exatamente a imagem testada no pipeline, e o `post-deploy` confere pelo `version` do `/api/health` que o commit novo está no ar. Para voltar a uma versão anterior, aponte o serviço para a tag `<sha>` desejada.
 
 - **Compose em base + override:** o que é comum fica num arquivo só, e `docker compose up` sem parâmetros já sobe o ambiente de desenvolvimento.
 - **Estágio `dev` nos Dockerfiles:** o desenvolvimento usa o mesmo Dockerfile e a mesma versão do Node da produção, só que parando antes do build.
@@ -317,21 +315,12 @@ Hoje a aplicação tem:
 ## Custos e limpeza
 
 O que consome recursos na nuvem:
-- a VM (cobrada por hora enquanto estiver ligada, mesmo parada em alguns provedores, por causa do disco);
-- o disco e o IP público da VM;
+- o serviço da API e o PostgreSQL no Railway (cobrados por uso de CPU, memória e disco, descontados dos créditos do plano);
 - o domínio, se for pago.
 
 As imagens no GHCR e os minutos do GitHub Actions são gratuitos para repositórios públicos.
 
-Antes de começar, confira os créditos e o nível gratuito do provedor e crie um **alerta de gasto**. **Depois da avaliação**, desligue tudo:
-
-```bash
-# Na VM: para a stack e apaga os dados
-cd ~/nyx-books
-docker compose -f docker-compose.yml -f docker-compose.prod.yml down -v
-```
-
-Em seguida, no painel do provedor, **exclua a VM, o disco e o IP público**, e no GitHub apague os secrets `SSH_*`.
+Antes de começar, confira os créditos do plano do Railway e configure um **limite de gasto** (**Workspace > Usage**). **Depois da avaliação**, desligue tudo: no Railway, **apague o projeto** (**Project Settings > Danger > Delete project**), que remove a API e o banco, e no GitHub apague os secrets `RAILWAY_*` e revogue o token de projeto.
 
 ## Contribuição de cada integrante
 
