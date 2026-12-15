@@ -35,6 +35,8 @@ flowchart TD
 
 Todos os containers ficam na mesma rede do Compose e se encontram pelo nome do serviço (`api`, `frontend`, `db`). Só o Nginx publica porta no servidor.
 
+No Railway a arquitetura é a mesma: só o serviço do Nginx tem domínio público, e ele chega à API e ao front pela rede privada do projeto (`<serviço>.railway.internal`). Veja [Deploy](#deploy).
+
 | Serviço | Imagem | Porta interna | Função |
 |---|---|---|---|
 | `nginx` | `nginxinc/nginx-unprivileged:1.28.0-alpine` | 8080 (HTTP) e 8443 (HTTPS) | Única porta pública. Termina o TLS, redireciona HTTP para HTTPS e encaminha `/` para o front e `/api` para a API |
@@ -218,8 +220,8 @@ flowchart LR
     B[backend<br/>lint, testes, build] --> I[integration<br/>Compose + smoke test]
     F[frontend<br/>tsc + vite build] --> I
     I --> P[publish<br/>imagens no GHCR]
-    P --> D[deploy<br/>Railway CLI: redeploy da API]
-    D --> T[post-deploy<br/>teste na URL pública]
+    P --> D[deploy<br/>Railway CLI: redeploy de API, front e Nginx]
+    D --> T[post-deploy<br/>teste na URL pública do Nginx]
 ```
 
 | Etapa | Quando | O que faz |
@@ -228,10 +230,10 @@ flowchart LR
 | `frontend` | PR e `main` | `npm ci` e `npm run build` (checagem de tipos + build do Vite) |
 | `integration` | PR e `main` | Constrói as imagens e sobe a stack com a configuração de **produção** no runner (`docker compose up --wait`). Roda `scripts/smoke-test.sh` (`/api/health`, front em `/`, e grava, lê e apaga um livro pela API) e confere o redirecionamento de HTTP para HTTPS. Se falhar, mostra os logs dos containers |
 | `publish` | Só `main` | Build das imagens `api`, `frontend` e `nginx` e push para o GHCR com as tags `<sha do commit>` e `latest`. A imagem da API leva o sha em `APP_VERSION` |
-| `deploy` | Só `main` | Instala a Railway CLI e roda `railway redeploy` no serviço da API, que baixa de novo a imagem `nyx-books-api:latest` do GHCR |
-| `post-deploy` | Depois do deploy | Espera `/api/health` na URL do Railway responder com o sha do commit (`version`) e o banco `up`, e lê `/api/books` |
+| `deploy` | Só `main` | Instala a Railway CLI e roda `railway redeploy --from-source` nos serviços `nyx-books-api`, `nyx-books-frontend` e `nyx-books-nginx` (nessa ordem), que baixam de novo as imagens `latest` do GHCR |
+| `post-deploy` | Depois do deploy | Pela URL pública do Nginx: espera `/api/health` responder com o sha do commit (`version`), roda `scripts/smoke-test.sh --read-only` (API, banco, front e leitura de livros) e confere se HTTP redireciona para HTTPS |
 
-O `post-deploy` só testa a URL pública quando a variável `API_URL` está configurada no environment `production`; sem ela, o job termina com um aviso.
+O `post-deploy` só testa a URL pública quando a variável `APP_URL` está configurada no environment `production`; sem ela, o job termina com um aviso.
 
 ## Testes
 
@@ -259,14 +261,33 @@ Ele verifica a saúde da API e do banco, o front pelo Nginx e uma gravação e l
 
 ## Deploy
 
-A API roda no **Railway**, a partir da imagem publicada pelo pipeline no GHCR. O GitHub Actions não faz build no Railway: ele publica a imagem e manda o Railway fazer o redeploy pela CLI.
+A aplicação roda no **Railway**, a partir das imagens publicadas pelo pipeline no GHCR. O GitHub Actions não faz build no Railway: ele publica as imagens e manda o Railway fazer o redeploy pela CLI.
 
-Configuração no Railway (feita uma vez):
+```mermaid
+flowchart TD
+    U[Navegador] -->|HTTPS<br/>HTTP redireciona para HTTPS| E[Borda do Railway<br/>TLS]
+    E -->|HTTP 8080| N[nyx-books-nginx<br/>único domínio público]
+    N -->|/ via rede privada| F[nyx-books-frontend:8080]
+    N -->|/api via rede privada| A[nyx-books-api:9000]
+    A -->|rede privada| D[(Postgres + volume)]
+```
 
-1. Crie um projeto com um banco **PostgreSQL** e um serviço da API com origem **Docker Image**: `ghcr.io/rodriguesclaudiane/nyx-books-api:latest`.
-2. O Railway só baixa imagem privada do GHCR no plano Pro (com um PAT clássico como credencial). No plano gratuito, deixe o pacote `nyx-books-api` **público** no GitHub (**Packages > nyx-books-api > Package settings > Change visibility**).
-3. Variáveis do serviço da API (ficam no Railway, que é onde a aplicação as lê): `DB_HOST=${{Postgres.PGHOST}}`, `DB_PORT=${{Postgres.PGPORT}}`, `DB_USER=${{Postgres.PGUSER}}`, `DB_PASSWORD=${{Postgres.PGPASSWORD}}`, `DB_NAME=${{Postgres.PGDATABASE}}`, `PORT=8080` (a porta para onde o domínio do Railway encaminha) e `RUN_SEEDS=true` para carregar os livros de exemplo (os seeders registrados não rodam de novo). As migrations rodam no `docker-entrypoint.sh` a cada deploy.
-4. Gere um domínio público para o serviço (**Settings > Networking**) e um **token de conta** (**Account Settings > Tokens**).
+A **mesma imagem do Nginx** serve o Compose e o Railway. Na subida do container, o entrypoint da imagem lê o DNS do `/etc/resolv.conf` (`NGINX_ENTRYPOINT_LOCAL_RESOLVERS`) e gera a configuração a partir de [`nginx/templates/gateway.conf.template`](nginx/templates/gateway.conf.template):
+
+| Variável | Compose (padrão da imagem) | Railway |
+|---|---|---|
+| `NGINX_SERVERS` | `compose`: TLS no Nginx, 8080 redireciona e 8443 serve | `railway`: HTTP na 8080, o TLS fica na borda do Railway |
+| `API_UPSTREAM` | `api:9000` | `${{nyx-books-api.RAILWAY_PRIVATE_DOMAIN}}:9000` |
+| `FRONTEND_UPSTREAM` | `frontend:8080` (no dev, `frontend:5173`) | `${{nyx-books-frontend.RAILWAY_PRIVATE_DOMAIN}}:8080` |
+
+Configuração no Railway (feita uma vez), num projeto com um banco **PostgreSQL**:
+
+1. Crie três serviços com origem **Docker Image**: `nyx-books-api`, `nyx-books-frontend` e `nyx-books-nginx`, com as imagens `ghcr.io/rodriguesclaudiane/<nome do serviço>:latest`. Os nomes precisam ser esses: o pipeline faz o redeploy por eles.
+2. O Railway só baixa imagem privada do GHCR no plano Pro. No plano gratuito, deixe os três pacotes **públicos** no GitHub (**Packages > pacote > Package settings > Change visibility**).
+3. Variáveis do `nyx-books-api` (ficam no Railway, que é onde a aplicação as lê): `DB_HOST=${{Postgres.PGHOST}}`, `DB_PORT=${{Postgres.PGPORT}}`, `DB_USER=${{Postgres.PGUSER}}`, `DB_PASSWORD=${{Postgres.PGPASSWORD}}`, `DB_NAME=${{Postgres.PGDATABASE}}`, `PORT=9000` e `RUN_SEEDS=true` para carregar os livros de exemplo (os seeders registrados não rodam de novo). As migrations rodam no `docker-entrypoint.sh` a cada deploy.
+4. Variáveis do `nyx-books-nginx`: `NGINX_SERVERS=railway`, `API_UPSTREAM` e `FRONTEND_UPSTREAM` como na tabela acima. O `nyx-books-frontend` não precisa de variáveis.
+5. **Domínio público só no `nyx-books-nginx`** (**Settings > Networking > Generate Domain**, porta **8080**). A API e o front ficam sem domínio, acessíveis apenas pela rede privada.
+6. Crie um **token de conta** (**Account Settings > Tokens**) para o pipeline.
 
 Configuração no GitHub, no environment **production** (**Settings > Environments > production**). Os jobs `deploy` e `post-deploy` usam esse environment, então os valores precisam estar nele, e não nos secrets do repositório:
 
@@ -274,10 +295,9 @@ Configuração no GitHub, no environment **production** (**Settings > Environmen
 |---|---|---|
 | Secret | `RAILWAY_API_TOKEN` | Token de conta do Railway (**Account Settings > Tokens**), usado pela CLI |
 | Secret | `RAILWAY_PROJECT_ID` | ID do projeto no Railway (aparece na URL, depois de `/project/`) |
-| Secret | `RAILWAY_SERVICE_ID` | ID do serviço da API no Railway (aparece em **Settings** do serviço) |
-| Variable | `API_URL` | URL pública da API no Railway; liga o teste pós deploy |
+| Variable | `APP_URL` | URL pública do Nginx no Railway, com `https://`; liga o teste pós deploy |
 
-O `GITHUB_TOKEN` é criado automaticamente pelo GitHub e usado para publicar as imagens no GHCR. Sem os três secrets do Railway, o job `deploy` falha com a mensagem dos secrets ausentes.
+O `GITHUB_TOKEN` é criado automaticamente pelo GitHub e usado para publicar as imagens no GHCR. Sem os dois secrets do Railway, o job `deploy` falha com a mensagem dos secrets ausentes.
 
 Usamos um token de conta, e não um token de projeto, porque a tela de token de projeto ficou bloqueada na nossa conta de teste do Railway. O token de conta dá acesso a todos os projetos da conta: revogue-o depois da avaliação.
 
@@ -298,8 +318,9 @@ Hoje a aplicação tem:
 - **Builds multi-stage:** as ferramentas de build (TypeScript, Vite, devDependencies) ficam fora da imagem final.
 - **Nada roda como root:** a API usa o usuário `node`, e o front e o proxy usam `nginx-unprivileged` (usuário 101). Por isso o Nginx escuta nas portas 8080 e 8443 dentro do container, e o Compose mapeia para 80 e 443.
 - **Front estático servido por Nginx:** o React vira arquivos estáticos no build, sem servidor Node em produção.
-- **Upstreams com `resolver` do Docker:** o Nginx resolve `api` e `frontend` a cada requisição, então sobe mesmo que a API ainda não esteja pronta e acompanha a troca de containers no deploy.
-- **Deploy por imagem no Railway:** o Railway roda exatamente a imagem testada no pipeline, e o `post-deploy` confere pelo `version` do `/api/health` que o commit novo está no ar. Para voltar a uma versão anterior, aponte o serviço para a tag `<sha>` desejada.
+- **Upstreams com `resolver` lido do container:** o Nginx resolve a API e o front a cada requisição (pelo DNS do Docker no Compose e pelo DNS da rede privada no Railway), então sobe mesmo que a API ainda não esteja pronta e acompanha a troca de containers e de IPs no deploy.
+- **Só o Nginx exposto, também no Railway:** a API e o front não têm domínio público; o único caminho até eles é o proxy, como no Compose.
+- **Deploy por imagem no Railway:** o Railway roda exatamente as imagens testadas no pipeline, e o `post-deploy` confere pelo `version` do `/api/health` que o commit novo está no ar. Para voltar a uma versão anterior, aponte o serviço para a tag `<sha>` desejada.
 
 - **Compose em base + override:** o que é comum fica num arquivo só, e `docker compose up` sem parâmetros já sobe o ambiente de desenvolvimento.
 - **Estágio `dev` nos Dockerfiles:** o desenvolvimento usa o mesmo Dockerfile e a mesma versão do Node da produção, só que parando antes do build.
@@ -318,12 +339,12 @@ Hoje a aplicação tem:
 ## Custos e limpeza
 
 O que consome recursos na nuvem:
-- o serviço da API e o PostgreSQL no Railway (cobrados por uso de CPU, memória e disco, descontados dos créditos do plano);
+- os serviços do Nginx, do front, da API e o PostgreSQL no Railway (cobrados por uso de CPU, memória e disco, descontados dos créditos do plano);
 - o domínio, se for pago.
 
 As imagens no GHCR e os minutos do GitHub Actions são gratuitos para repositórios públicos.
 
-Antes de começar, confira os créditos do plano do Railway e configure um **limite de gasto** (**Workspace > Usage**). **Depois da avaliação**, desligue tudo: no Railway, **apague o projeto** (**Project Settings > Danger > Delete project**), que remove a API e o banco, e no GitHub apague os secrets `RAILWAY_*` e revogue o token de conta (**Account Settings > Tokens**).
+Antes de começar, confira os créditos do plano do Railway e configure um **limite de gasto** (**Workspace > Usage**). **Depois da avaliação**, desligue tudo: no Railway, **apague o projeto** (**Project Settings > Danger > Delete project**), que remove os serviços e o banco, e no GitHub apague os secrets `RAILWAY_*` e revogue o token de conta (**Account Settings > Tokens**).
 
 ## Contribuição de cada integrante
 

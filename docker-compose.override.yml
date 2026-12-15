@@ -11,9 +11,9 @@ services:
     build: ./nginx
     ports:
       - "${APP_PORT:-3000}:8443"
-    volumes:
+    environment:
       # Encaminha / para o servidor do Vite (frontend:5173) em vez do build estático.
-      - ./nginx/upstreams.dev.conf:/etc/nginx/upstreams.conf:ro
+      FRONTEND_UPSTREAM: frontend:5173
 
   frontend:
     build:

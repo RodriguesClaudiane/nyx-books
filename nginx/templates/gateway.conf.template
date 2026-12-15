@@ -1,0 +1,22 @@
+# Template processado pelo entrypoint da imagem do Nginx (envsubst) na subida do container.
+#
+#   NGINX_LOCAL_RESOLVERS  DNS do container, lido do /etc/resolv.conf
+#                          (Docker: 127.0.0.11; Railway: DNS da rede privada)
+#   API_UPSTREAM           host:porta da API      (Compose: api:9000)
+#   FRONTEND_UPSTREAM      host:porta do front    (Compose: frontend:8080)
+#   NGINX_SERVERS          compose (TLS no Nginx, portas 8080 e 8443)
+#                          ou railway (HTTP na 8080; o TLS fica na borda do Railway)
+
+# Resolve os nomes a cada requisição: o Nginx sobe mesmo com a API ainda fora do ar
+# e acompanha a troca de containers e de IPs internos a cada deploy.
+resolver ${NGINX_LOCAL_RESOLVERS} valid=10s;
+
+map $host $backend_upstream {
+    default ${API_UPSTREAM};
+}
+
+map $host $frontend_upstream {
+    default ${FRONTEND_UPSTREAM};
+}
+
+include /etc/nginx/servers/${NGINX_SERVERS}.conf;

@@ -2,14 +2,15 @@ name: CI/CD
 
 # Pull request: testes, build do front e teste de integração.
 # Push na main: tudo isso + publica as imagens no GHCR (tags sha e latest)
-# + redeploy da API no Railway pela Railway CLI + teste pós deploy.
+# + redeploy no Railway (API, front e Nginx) pela Railway CLI + teste pós deploy.
+#
+# No Railway só o Nginx tem domínio público; API e front ficam na rede privada.
 #
 # Configuração no environment "production" (Settings > Environments > production),
 # lida pelos jobs deploy e post-deploy:
 #   Secret   RAILWAY_API_TOKEN   token de conta do Railway, usado pela CLI
 #   Secret   RAILWAY_PROJECT_ID  ID do projeto no Railway
-#   Secret   RAILWAY_SERVICE_ID  ID do serviço da API no Railway
-#   Variable API_URL             URL pública da API no Railway; liga o teste pós deploy
+#   Variable APP_URL             URL pública do Nginx no Railway; liga o teste pós deploy
 on:
   push:
     branches: [main]
@@ -32,8 +33,8 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -50,8 +51,8 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -68,7 +69,7 @@ jobs:
       # Configuração de produção, mas com as imagens construídas aqui no runner.
       COMPOSE: docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.ci.yml
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Prepara .env e certificado autoassinado
         run: |
           cp .env.example .env
@@ -108,16 +109,16 @@ jobs:
           - name: nginx
             context: nginx
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Nome da imagem (GHCR exige minúsculas)
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nyx-books-${{ matrix.name }}" >> "$GITHUB_ENV"
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
           build-args: ${{ matrix.build-args }}
@@ -130,75 +131,81 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
   deploy:
-    name: Deploy no Railway (API)
+    name: Deploy no Railway (API, front e Nginx)
     needs: publish
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment:
       name: production
-      url: ${{ vars.API_URL }}
+      url: ${{ vars.APP_URL }}
     env:
       RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
       RAILWAY_PROJECT_ID: ${{ secrets.RAILWAY_PROJECT_ID }}
-      RAILWAY_SERVICE_ID: ${{ secrets.RAILWAY_SERVICE_ID }}
+      # Nomes dos serviços no projeto do Railway (não são segredo). O Nginx vai por
+      # último, depois que a API e o front novos já estão no ar.
+      RAILWAY_SERVICES: nyx-books-api nyx-books-frontend nyx-books-nginx
     steps:
       - name: Confere os secrets do Railway
         run: |
           missing=""
           [ -n "$RAILWAY_API_TOKEN" ] || missing="$missing RAILWAY_API_TOKEN"
           [ -n "$RAILWAY_PROJECT_ID" ] || missing="$missing RAILWAY_PROJECT_ID"
-          [ -n "$RAILWAY_SERVICE_ID" ] || missing="$missing RAILWAY_SERVICE_ID"
           if [ -n "$missing" ]; then
             echo "::error::Secrets ausentes no GitHub:$missing"
             exit 1
           fi
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - name: Instala a Railway CLI
         run: npm install -g @railway/cli@5 && railway --version
-      # O serviço no Railway usa a imagem ghcr.io/<dono>/nyx-books-api:latest.
+      # Cada serviço usa a imagem ghcr.io/<dono>/<serviço>:latest.
       # Sem --from-source o Railway só reinicia a imagem que já tem; com ele, baixa
       # de novo a tag latest (o digest publicado acima). O token de conta não traz
       # projeto nem ambiente, por isso os dois vão explícitos.
-      - name: Redeploy do serviço da API
+      - name: Redeploy dos serviços
         run: |
-          railway redeploy \
-            --project "$RAILWAY_PROJECT_ID" \
-            --environment production \
-            --service "$RAILWAY_SERVICE_ID" \
-            --from-source \
-            --yes
+          for service in $RAILWAY_SERVICES; do
+            echo "::group::$service"
+            railway redeploy \
+              --project "$RAILWAY_PROJECT_ID" \
+              --environment production \
+              --service "$service" \
+              --from-source \
+              --yes
+            echo "::endgroup::"
+          done
 
   post-deploy:
-    name: Teste pós deploy (API no Railway)
+    name: Teste pós deploy (URL pública do Nginx)
     needs: deploy
     runs-on: ubuntu-latest
-    # Mesmo environment do deploy: só assim o job enxerga a variável API_URL de lá.
+    # Mesmo environment do deploy: só assim o job enxerga a variável APP_URL de lá.
     # (O "if" do job é avaliado antes de o environment carregar, por isso a checagem
-    # da API_URL fica num step.)
+    # da APP_URL fica num step.)
     environment: production
     env:
-      API_URL: ${{ vars.API_URL }}
+      APP_URL: ${{ vars.APP_URL }}
       EXPECTED_VERSION: ${{ github.sha }}
     steps:
-      - name: Confere a variável API_URL
+      - name: Confere a variável APP_URL
         id: config
         run: |
-          if [ -z "$API_URL" ]; then
-            echo "::warning::Variável API_URL não configurada no environment production; teste pós deploy pulado."
+          if [ -z "$APP_URL" ]; then
+            echo "::warning::Variável APP_URL não configurada no environment production; teste pós deploy pulado."
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Espera a API responder com o commit novo
+      - uses: actions/checkout@v7
+        if: steps.config.outputs.skip != 'true'
+      - name: Espera a API responder com o commit novo (pelo Nginx)
         if: steps.config.outputs.skip != 'true'
         run: |
-          base="${API_URL%/}"
+          base="${APP_URL%/}"
           # O redeploy volta na hora; a troca de container no Railway leva alguns minutos.
           for i in $(seq 1 60); do
             health="$(curl -sS --max-time 10 "$base/api/health" || true)"
             if echo "$health" | grep -q "\"version\":\"$EXPECTED_VERSION\""; then
               echo "ok: $health"
-              echo "$health" | grep -q '"database":"up"' || { echo "::error::banco fora do ar: $health"; exit 1; }
               exit 0
             fi
             echo "tentativa $i: $health"
@@ -206,6 +213,13 @@ jobs:
           done
           echo "::error::A API não passou a responder com a versão $EXPECTED_VERSION em 10 minutos"
           exit 1
-      - name: Leitura no banco pela API
+      - name: Health, front e leitura no banco pela URL pública
         if: steps.config.outputs.skip != 'true'
-        run: curl -sSf --max-time 10 "${API_URL%/}/api/books?limit=1" | grep -q '"meta"'
+        run: ./scripts/smoke-test.sh "$APP_URL" --read-only
+      - name: HTTP redireciona para HTTPS
+        if: steps.config.outputs.skip != 'true'
+        run: |
+          host="$(echo "$APP_URL" | sed -E 's#^https?://##; s#/.*##')"
+          location="$(curl -sS -o /dev/null -w '%{redirect_url}' "http://$host/")"
+          echo "http://$host/ -> $location"
+          case "$location" in https://*) ;; *) echo "::error::sem redirecionamento para HTTPS"; exit 1 ;; esac
